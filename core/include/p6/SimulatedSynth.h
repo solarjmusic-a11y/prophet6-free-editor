@@ -1,0 +1,34 @@
+#pragma once
+#include "p6/Nrpn.h"
+#include "p6/SysEx.h"
+#include <map>
+
+namespace p6 {
+
+using ByteMap = std::map<int, std::size_t>; // NRPN -> offset in Program::data
+
+// Stands in for the hardware in tests. It implements the documented protocol;
+// anything marked ASSUMED has not been checked against a real Prophet-6.
+class SimulatedSynth {
+public:
+    explicit SimulatedSynth(ByteMap layout);
+
+    std::vector<Bytes> receiveSysEx(const Bytes& message); // returns the replies
+    void receive(ControlChange cc);
+    std::array<ControlChange, 4> turnKnob(ParameterChange change); // returns what the synth transmits
+
+    Program editBuffer;
+    Program& stored(Slot slot);
+
+    // Fault injection
+    int dropReplies = 0;     // ignore this many replies
+    int truncateReplies = 0; // cut this many replies short
+
+private:
+    void apply(ParameterChange change);
+    ByteMap layout;
+    NrpnDecoder decoder;
+    std::vector<Program> memory;
+};
+
+} // namespace p6

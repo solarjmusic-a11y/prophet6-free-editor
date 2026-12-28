@@ -66,3 +66,12 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# This project
+build/
+build-*/
+.DS_Store
+.vs/
+CMakeUserPresets.json
+# Personal backups and manufacturer banks are not ours to publish
+*.syx

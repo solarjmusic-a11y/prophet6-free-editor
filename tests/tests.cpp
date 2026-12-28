@@ -1,0 +1,228 @@
+#include "p6/ByteMapper.h"
+#include "p6/SimulatedSynth.h"
+#include <algorithm>
+#include <cstdio>
+#include <functional>
+#include <random>
+#include <set>
+#include <string>
+
+using namespace p6;
+
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { ++failures; std::printf("  FAILED %s:%d  %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static Program randomProgram(unsigned seed) {
+    std::mt19937 rng(seed);
+    Program p;
+    for (auto& b : p.data) b = static_cast<std::uint8_t>(rng() & 0xFF);
+    return p;
+}
+
+// An invented layout, shuffled so the mapper cannot succeed by luck.
+static ByteMap inventedLayout() {
+    std::vector<std::size_t> offsets;
+    for (std::size_t i = 0; i < kNameOffset; ++i) offsets.push_back(i);
+    std::shuffle(offsets.begin(), offsets.end(), std::mt19937(6));
+    ByteMap map;
+    std::size_t next = 0;
+    for (const auto& p : programParameters()) map[p.nrpn] = offsets[next++];
+    return map;
+}
+
+struct SimLink : SynthLink {
+    explicit SimLink(SimulatedSynth& s) : synth(s) {}
+    void setParameter(ParameterChange c) override {
+        ++writes;
+        for (const auto cc : encodeNrpn(c)) synth.receive(cc);
+    }
+    std::optional<Program> requestEditBuffer() override {
+        for (const auto& r : synth.receiveSysEx(makeEditBufferRequest())) {
+            const auto m = parse(r);
+            if (m.type == MessageType::EditBufferDump) return m.program;
+        }
+        return std::nullopt;
+    }
+    void sendEditBuffer(const Program& p) override { ++writes; synth.receiveSysEx(makeEditBufferDump(p)); }
+    SimulatedSynth& synth;
+    int writes = 0;
+};
+
+static void packing() {
+    const Bytes in{0x80, 0x01, 0xFF, 0x00, 0x7F, 0x80, 0x81};
+    CHECK((pack(in.data(), in.size()) == Bytes{0x65, 0x00, 0x01, 0x7F, 0x00, 0x7F, 0x00, 0x01}));
+    for (std::size_t n = 0; n <= 30; ++n) {
+        const auto p = randomProgram(static_cast<unsigned>(n));
+        const auto packed = pack(p.data.data(), n);
+        const auto back = unpack(packed.data(), packed.size());
+        CHECK(back && *back == Bytes(p.data.begin(), p.data.begin() + static_cast<std::ptrdiff_t>(n)));
+    }
+    const auto p = randomProgram(1);
+    CHECK(pack(p.data.data(), kProgramSize).size() == kPackedProgramSize);
+    const Bytes highBit{0x00, 0x80}, loneHeader{0x00};
+    CHECK(!unpack(highBit.data(), 2));
+    CHECK(!unpack(loneHeader.data(), 1));
+}
+
+static void messages() {
+    CHECK((makeProgramRequest({3, 42}) == Bytes{0xF0, 0x01, 0x2D, 0x05, 3, 42, 0xF7}));
+    CHECK((makeEditBufferRequest() == Bytes{0xF0, 0x01, 0x2D, 0x06, 0xF7}));
+    CHECK((makeGlobalsRequest() == Bytes{0xF0, 0x01, 0x2D, 0x0E, 0xF7}));
+    CHECK(makeProgramRequest({10, 0}).empty());
+    CHECK(makeProgramDump({0, 100}, {}).empty());
+
+    const auto p = randomProgram(2);
+    auto m = parse(makeProgramDump({9, 99}, p));
+    CHECK(m.type == MessageType::ProgramDump && m.slot == (Slot{9, 99}) && m.program == p);
+    m = parse(makeEditBufferDump(p));
+    CHECK(m.type == MessageType::EditBufferDump && m.program == p);
+
+    m = parse({0xF0, 0x01, 0x2D, 0x0F, 0x02, 0x03, 0x0F, 0x00, 0xF7});
+    CHECK(m.type == MessageType::GlobalsDump && (m.globals == Bytes{0x32, 0x0F}));
+}
+
+static void damagedMessages() {
+    const auto good = makeProgramDump({1, 2}, randomProgram(3));
+    // Any shortened dump must be rejected, wherever the bytes went missing.
+    for (std::size_t cut = 1; cut < good.size() - 6; ++cut) {
+        auto bad = good;
+        bad.erase(bad.end() - 1 - static_cast<std::ptrdiff_t>(cut), bad.end() - 1);
+        CHECK(parse(bad).type == MessageType::Malformed);
+    }
+    auto bad = good; bad[500] = 0x90;
+    CHECK(parse(bad).type == MessageType::Malformed);
+    bad = good; bad[4] = 10; // bank out of range
+    CHECK(parse(bad).type == MessageType::Malformed);
+    bad = good; bad[2] = 0x2E; // another synth
+    CHECK(parse(bad).type == MessageType::Unknown);
+    CHECK(parse({}).type == MessageType::Unknown);
+    CHECK(parse({0xF0, 0xF7}).type == MessageType::Unknown);
+
+    std::mt19937 rng(9); // random input must never crash the parser
+    for (int i = 0; i < 20000; ++i) {
+        Bytes junk{0xF0, 0x01, 0x2D};
+        const auto n = rng() % 12;
+        for (unsigned k = 0; k < n; ++k) junk.push_back(static_cast<std::uint8_t>(rng() & 0xFF));
+        junk.push_back(0xF7);
+        parse(junk);
+    }
+}
+
+static void splitting() {
+    const auto a = makeEditBufferRequest(), b = makeGlobalsRequest();
+    Bytes s{0x00, 0x11};
+    s.insert(s.end(), a.begin(), a.end());
+    s.insert(s.end(), {0xF0, 0x01, 0x2D}); // interrupted message
+    s.insert(s.end(), b.begin(), b.end());
+    const auto r = splitSysEx(s);
+    CHECK(r.messages.size() == 2 && r.messages[0] == a && r.messages[1] == b);
+    CHECK(r.strayBytes == 5);
+}
+
+static void nrpn() {
+    NrpnDecoder d;
+    for (const ParameterChange c : {ParameterChange{0, 0}, {45, 164}, {129, 255}, {1023, 127}, {167, 250}}) {
+        std::optional<ParameterChange> got;
+        for (const auto cc : encodeNrpn(c)) got = d.process(cc);
+        CHECK(got && got->nrpn == c.nrpn && got->value == c.value);
+    }
+    d.reset();
+    CHECK(!d.process({6, 1}));
+    CHECK(!d.process({38, 1})); // no parameter selected
+    d.process({99, 0}); d.process({98, 5}); d.process({101, 127}); d.process({6, 0});
+    CHECK(!d.process({38, 9})); // cancelled by the RPN
+}
+
+static void names() {
+    Program p = randomProgram(4);
+    const Program before = p;
+    p.setName("Brassed Off");
+    CHECK(p.name() == "Brassed Off");
+    p.setName("A name that is far too long");
+    CHECK(p.name() == "A name that is far t");
+    for (std::size_t i = 0; i < kProgramSize; ++i)
+        if (i < kNameOffset || i >= kNameOffset + kNameLength) CHECK(p.data[i] == before.data[i]);
+}
+
+static void parameterTable() {
+    std::set<std::string> ids;
+    int last = -1;
+    for (const auto& p : programParameters()) {
+        CHECK(p.nrpn > last && p.min < p.max && p.max <= 255);
+        CHECK(ids.insert(p.id).second);
+        CHECK(findParameter(p.nrpn) == &p);
+        last = p.nrpn;
+    }
+    CHECK(findParameter(12) == nullptr);
+    CHECK(seqNoteNrpn(0, 0) == 256 && seqVelocityNrpn(0, 0) == 320);
+    CHECK(seqNoteNrpn(5, 63) == 959 && seqVelocityNrpn(5, 63) == 1023);
+}
+
+static void simulator() {
+    SimulatedSynth s(inventedLayout());
+    const auto inquiry = s.receiveSysEx(makeDeviceInquiry());
+    CHECK(inquiry.size() == 1);
+    const auto m = parse(inquiry.at(0));
+    CHECK(m.type == MessageType::InquiryReply && m.versionMajor == 1 && m.versionMinor == 6);
+
+    const auto p = randomProgram(5);
+    s.receiveSysEx(makeProgramDump({4, 99}, p));
+    CHECK(s.stored({4, 99}) == p);
+    s.receiveSysEx(makeProgramDump({5, 0}, p));
+    CHECK(s.stored({5, 0}) != p);
+
+    const auto sent = s.turnKnob({45, 100});
+    CHECK(s.editBuffer.data[inventedLayout().at(45)] == 100 && sent[3].value == 100);
+}
+
+static void mapperFindsLayout() {
+    const auto layout = inventedLayout();
+    SimulatedSynth s(layout);
+    s.editBuffer = randomProgram(7);
+    const auto before = s.editBuffer;
+    s.dropReplies = 2; // recovers from lost replies
+    SimLink link(s);
+    const auto r = mapParameters(link, programParameters());
+    CHECK(r.entries.size() == programParameters().size());
+    for (const auto& e : r.entries)
+        CHECK(e.status == MapStatus::Mapped && e.offsets.at(0) == layout.at(e.nrpn));
+    CHECK(r.restored && s.editBuffer == before);
+}
+
+static void mapperReportsProblems() {
+    { // synth silent: nothing may be changed
+        SimulatedSynth s(inventedLayout());
+        s.dropReplies = 1000;
+        SimLink link(s);
+        const auto r = mapParameters(link, programParameters());
+        CHECK(r.entries.empty() && !r.restored && link.writes == 0);
+    }
+    { // damaged replies count as no reply
+        SimulatedSynth s(inventedLayout());
+        s.truncateReplies = 1000;
+        SimLink link(s);
+        CHECK(mapParameters(link, programParameters()).entries.empty() && link.writes == 0);
+    }
+    { // synth ignores parameter changes
+        SimulatedSynth s(ByteMap{});
+        SimLink link(s);
+        const auto r = mapParameters(link, programParameters());
+        CHECK(r.restored);
+        for (const auto& e : r.entries) CHECK(e.status == MapStatus::NoChange);
+    }
+}
+
+int main() {
+    const std::pair<const char*, std::function<void()>> tests[] = {
+        {"packing", packing}, {"messages", messages}, {"damaged messages", damagedMessages},
+        {"splitting", splitting}, {"nrpn", nrpn}, {"names", names}, {"parameter table", parameterTable},
+        {"simulator", simulator}, {"mapper finds layout", mapperFindsLayout},
+        {"mapper reports problems", mapperReportsProblems}};
+    for (const auto& [name, run] : tests) {
+        const int before = failures;
+        run();
+        std::printf("%s  %s\n", failures == before ? "ok  " : "FAIL", name);
+    }
+    std::printf("%d failed checks\n", failures);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.22)
+project(prophet6_editor VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+function(p6_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /WX /permissive-)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+  endif()
+endfunction()
+
+# Protocol library: no JUCE, no OS calls, no threads.
+add_library(p6core STATIC
+  core/src/SysEx.cpp core/src/Nrpn.cpp core/src/Program.cpp
+  core/src/Parameters.cpp core/src/SimulatedSynth.cpp core/src/ByteMapper.cpp)
+target_include_directories(p6core PUBLIC core/include)
+p6_warnings(p6core)
+
+add_executable(p6info tools/p6info.cpp)
+target_link_libraries(p6info PRIVATE p6core)
+p6_warnings(p6info)
+
+enable_testing()
+add_executable(p6tests tests/tests.cpp)
+target_link_libraries(p6tests PRIVATE p6core)
+p6_warnings(p6tests)
+add_test(NAME p6tests COMMAND p6tests)
