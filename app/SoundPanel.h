@@ -1,22 +1,36 @@
 #pragma once
-#include "Controls.h"
+#include "Section.h"
+#include <memory>
+#include <string>
+#include <vector>
 
-// The controls for the current sound. For now the low-pass filter and its
-// envelope; the other sections follow.
+// Arranges the synth sections in tabs and forwards the current sound to all of them.
 class SoundPanel : public visage::Frame {
 public:
-    SoundPanel(const visage::Font& font, std::function<bool(p6::ParameterChange)> edit);
+    SoundPanel(const visage::Font& font, Section::EditCallback edit);
+
+    void addSection(std::string name, std::unique_ptr<Section> section);
+    void selectTab(std::size_t index);
+    std::size_t activeTab() const { return active; }
+    std::size_t tabCount() const { return tabs.size(); }
+    Section* section(std::size_t index) const { return index < tabs.size() ? tabs[index].section.get() : nullptr; }
 
     void show(const std::optional<p6::Program>& sound);
     void draw(visage::Canvas& canvas) override;
     void resized() override;
+    void mouseDown(const visage::MouseEvent& e) override;
 
 private:
+    struct Tab {
+        std::string name;
+        std::unique_ptr<Section> section;
+    };
+
+    float tabBarHeight() const;
+    float tabWidth() const;
+
     const visage::Font font;
-    Knob cutoff, resonance, envAmount;
-    Selector keyboard;
-    Switch velocity;
-    Knob attack, decay, sustain, release;
-    EnvelopeView envelope;
-    std::vector<std::pair<int, Control*>> controls; // by NRPN
+    std::vector<Tab> tabs;
+    std::size_t active = 0;
+    std::optional<p6::Program> currentSound;
 };

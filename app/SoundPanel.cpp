@@ -1,54 +1,83 @@
 #include "SoundPanel.h"
+#include "FilterSection.h"
+#include <algorithm>
 
 namespace {
-int valueOf(const p6::Program& sound, int nrpn) {
-    return sound.data.at(static_cast<std::size_t>(p6::findParameter(nrpn)->offset));
-}
+constexpr float kTabGap = 4.0f, kMaxTabWidth = 115.0f;
+constexpr unsigned kPanelBg = 0xff22262c, kInactiveTab = 0xff1e2228;
+constexpr unsigned kText = 0xffd8dce0, kDimText = 0xff8a929b, kAccent = 0xffff9a3c;
 } // namespace
 
-SoundPanel::SoundPanel(const visage::Font& f, std::function<bool(p6::ParameterChange)> edit)
-    : font(f), cutoff(45, "Frequency", f), resonance(46, "Resonance", f), envAmount(77, "Env Amount", f),
-      keyboard(47, "Keyboard", f), velocity(48, "Velocity", f), attack(78, "Attack", f), decay(79, "Decay", f),
-      sustain(80, "Sustain", f), release(81, "Release", f),
-      controls{{45, &cutoff}, {46, &resonance}, {77, &envAmount}, {47, &keyboard}, {48, &velocity},
-               {78, &attack}, {79, &decay}, {80, &sustain}, {81, &release}} {
-    for (const auto& [nrpn, control] : controls) {
-        control->onEdit = edit;
-        addChild(control);
-    }
-    addChild(envelope);
+SoundPanel::SoundPanel(const visage::Font& f, Section::EditCallback edit) : font(f) {
+    addSection("Filter", std::make_unique<FilterSection>(font, std::move(edit)));
+}
+
+void SoundPanel::addSection(std::string name, std::unique_ptr<Section> s) {
+    const bool first = tabs.empty();
+    s->show(currentSound);
+    addChild(s.get(), first);
+    tabs.push_back({std::move(name), std::move(s)});
+    resized();
+    redraw();
+}
+
+void SoundPanel::selectTab(std::size_t index) {
+    if (index >= tabs.size() || index == active) return;
+    tabs[active].section->setVisible(false);
+    active = index;
+    tabs[active].section->setVisible(true);
+    redraw();
 }
 
 void SoundPanel::show(const std::optional<p6::Program>& sound) {
-    for (const auto& [nrpn, control] : controls)
-        control->show(sound ? std::optional(valueOf(*sound, nrpn)) : std::nullopt);
-    if (sound) envelope.show(EnvelopeView::Shape{valueOf(*sound, 78), valueOf(*sound, 79), valueOf(*sound, 80), valueOf(*sound, 81)});
-    else envelope.show(std::nullopt);
+    currentSound = sound;
+    for (auto& tab : tabs)
+        tab.section->show(sound);
+}
+
+float SoundPanel::tabBarHeight() const {
+    return std::clamp(height() * 0.085f, 24.0f, 32.0f);
+}
+
+float SoundPanel::tabWidth() const {
+    if (tabs.empty()) return 0;
+    const float n = static_cast<float>(tabs.size());
+    return std::min(kMaxTabWidth, (width() - (n - 1) * kTabGap) / n);
 }
 
 void SoundPanel::draw(visage::Canvas& canvas) {
-    const float title = height() * 0.08f;
-    canvas.setColor(0xff22262c);
-    canvas.roundedRectangle(0, 0, width(), height(), 6);
-    canvas.setColor(0xffd8dce0);
-    canvas.text("Low-pass filter", font.withSize(std::max(6.0f, title * 0.8f)), visage::Font::kLeft, title / 2, title * 0.3f, width(), title);
+    const float barH = tabBarHeight(), tabW = tabWidth();
+    const auto tabFont = font.withSize(std::max(6.0f, barH * 0.45f));
+
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        const float x = static_cast<float>(i) * (tabW + kTabGap);
+        const bool selected = i == active;
+        canvas.setColor(selected ? kPanelBg : kInactiveTab);
+        canvas.roundedRectangle(x, 0, tabW, barH + 6, 6);
+        if (selected) {
+            canvas.setColor(kAccent);
+            canvas.rectangle(x + 6, 0, std::max(0.0f, tabW - 12), 2);
+        }
+        canvas.setColor(selected ? kText : kDimText);
+        canvas.text(tabs[i].name, tabFont, visage::Font::kCenter, x, 2, tabW, barH - 2);
+    }
+
+    canvas.setColor(kPanelBg);
+    canvas.roundedRectangle(0, barH, width(), std::max(0.0f, height() - barH), 6);
 }
 
 void SoundPanel::resized() {
-    const float gap = height() * 0.05f, top = height() * 0.14f, row = (height() - top - 2 * gap) / 2;
-    const float w = (width() - gap) / 6 - gap;
-    const auto place = [&](visage::Frame& f, int column, int line, int columns = 1) {
-        f.setBounds(gap + static_cast<float>(column) * (w + gap), top + static_cast<float>(line) * (row + gap),
-                    static_cast<float>(columns) * (w + gap) - gap, row);
-    };
-    place(cutoff, 0, 0);
-    place(resonance, 1, 0);
-    place(envAmount, 2, 0);
-    place(keyboard, 3, 0);
-    place(velocity, 4, 0);
-    place(attack, 0, 1);
-    place(decay, 1, 1);
-    place(sustain, 2, 1);
-    place(release, 3, 1);
-    place(envelope, 4, 1, 2);
+    const float barH = tabBarHeight();
+    const float bodyH = std::max(0.0f, height() - barH);
+    for (auto& tab : tabs)
+        tab.section->setBounds(0, barH, width(), bodyH);
+}
+
+void SoundPanel::mouseDown(const visage::MouseEvent& e) {
+    if (!e.isLeftButton() || tabs.empty() || e.position.y >= tabBarHeight()) return;
+    const float tabW = tabWidth(), stride = tabW + kTabGap;
+    if (e.position.x < 0) return;
+    const auto index = static_cast<std::size_t>(e.position.x / stride);
+    if (index < tabs.size() && e.position.x <= static_cast<float>(index) * stride + tabW)
+        selectTab(index);
 }

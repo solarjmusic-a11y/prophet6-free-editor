@@ -181,11 +181,103 @@ int main() {
         window.setEventHandler(nullptr);
     }
 
-    edits.clear();
-    SoundPanel panel(font, edit);
-    panel.setBounds(0, 0, 700, 400);
-    panel.show(p6::Program{});
-    panel.show(std::nullopt);
-    check(edits.empty(), "showing a sound sends nothing");
+    {
+        Focus focus;
+        visage::Frame window;
+        SoundPanel panel(font, edit);
+        window.addChild(panel);
+        window.setEventHandler(&focus.handler);
+        window.setBounds(0, 0, 760, 700);
+        panel.setBounds(0, 0, 740, 351);
+
+        auto* filter = panel.section(0);
+        check(filter != nullptr && panel.tabCount() == 1 && panel.activeTab() == 0, "SoundPanel starts with Filter tab");
+
+        const std::pair<int, int> filterValues[] = {
+            {45, 120}, {46, 90}, {47, 1}, {48, 1}, {77, 180},
+            {49, 60},  {50, 40}, {51, 2}, {52, 0}, {82, 50},
+            {78, 30},  {79, 45}, {80, 100}, {81, 55},
+        };
+
+        auto wheelStep = [](Control& c) {
+            auto e = at(c.width() / 2, c.height() / 3);
+            e.precise_wheel_delta_y = 1.0f;
+            c.processMouseWheel(e);
+        };
+
+        // No sound: nothing can be edited.
+        edits.clear();
+        bool allFound = true, noneShown = true;
+        for (const auto& [nrpn, _] : filterValues) {
+            auto* c = filter ? filter->control(nrpn) : nullptr;
+            if (!c) { allFound = false; continue; }
+            if (c->shown()) noneShown = false;
+            if (dynamic_cast<Knob*>(c)) wheelStep(*c);
+            else c->processMouseDown(at(c->width() / 2, c->height() / 2));
+        }
+        check(allFound, "FilterSection has all 14 controls");
+        check(noneShown && edits.empty() && !menuIn(window), "FilterSection: no sound means nothing can be edited");
+
+        // Showing a sound updates every control and sends nothing.
+        p6::Program program;
+        for (const auto& [nrpn, val] : filterValues)
+            program.data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)] = static_cast<std::uint8_t>(val);
+        panel.show(program);
+        bool allMatch = true;
+        for (const auto& [nrpn, val] : filterValues)
+            if (!filter || !filter->control(nrpn) || filter->control(nrpn)->shown() != val) allMatch = false;
+        check(edits.empty() && allMatch, "FilterSection: showing a sound displays values and sends nothing");
+
+        // Each control sends the right NRPN and value.
+        bool allEdited = true;
+        for (const auto& [nrpn, val] : filterValues) {
+            auto* c = filter->control(nrpn);
+            const auto beforeCount = edits.size();
+            int expected = val;
+            if (dynamic_cast<Knob*>(c)) {
+                expected = val + 1;
+                wheelStep(*c);
+            } else if (dynamic_cast<Switch*>(c)) {
+                expected = val ? 0 : 1;
+                c->processMouseDown(at(c->width() / 2, c->height() / 2));
+            } else if (dynamic_cast<Selector*>(c)) {
+                expected = (val + 1) % 3;
+                c->processMouseDown(at(c->width() / 2, c->height() / 2));
+                if (auto* menu = menuIn(window)) {
+                    menu->optionSelected(visage::PopupMenu("", expected), nullptr);
+                    menu->timerCallback();
+                }
+            }
+            if (edits.size() != beforeCount + 1 || edits.back().nrpn != nrpn || edits.back().value != expected ||
+                c->shown() != expected)
+                allEdited = false;
+        }
+        check(allEdited, "FilterSection: each control sends the right NRPN and value");
+
+        // Tab switching hides the old section, shows the new one, and keeps the sound in sync.
+        struct DummySection : Section {
+            DummySection(const visage::Font& f, EditCallback cb) : Section(std::move(cb)), k(62, "Volume", f) { add(k); }
+            Knob k;
+        };
+        edits.clear();
+        auto second = std::make_unique<DummySection>(font, edit);
+        auto* secondPtr = second.get();
+        program.data[static_cast<std::size_t>(p6::findParameter(62)->offset)] = 99;
+        panel.show(program);
+        panel.addSection("Second", std::move(second));
+        check(panel.tabCount() == 2 && panel.activeTab() == 0 && filter->isVisible() && !secondPtr->isVisible(),
+              "adding a second tab keeps the first active");
+        panel.processMouseDown(at(130, 12)); // click second tab
+        check(panel.activeTab() == 1 && !filter->isVisible() && secondPtr->isVisible() &&
+                  secondPtr->control(62)->shown() == 99 && edits.empty(),
+              "clicking a tab switches sections and shows the current sound");
+        panel.processMouseDown(at(20, 12)); // click first tab
+        check(panel.activeTab() == 0 && filter->isVisible() && !secondPtr->isVisible(), "clicking first tab switches back");
+
+        panel.show(std::nullopt);
+        check(edits.empty() && !filter->control(49)->shown() && !secondPtr->control(62)->shown(),
+              "clearing the sound clears all tabs without sending");
+        window.setEventHandler(nullptr);
+    }
     return failures ? 1 : 0;
 }
