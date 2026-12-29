@@ -35,11 +35,11 @@ On Windows, a MIDI port can often be used by only one program at a time, so this
 
 ## Build and test
 
-You need CMake 3.22 or newer and a C++17 compiler. The first run downloads the libraries below.
+You need CMake 3.22 or newer and a C++20 compiler. The first run downloads the libraries below.
 You do not need the full Xcode; Apple's Command Line Tools are enough.
 The plugins end up in `build/plugins`. Add `-DP6_INSTALL_PLUGINS=ON` to copy them to your plugin folders as well,
 or `-DP6_BUILD_PLUGINS=OFF` to leave them out.
-Add `-DP6_BUILD_APP=OFF` to build only the protocol library and its tests.
+Add `-DP6_BUILD_APP=OFF` to build only the protocol library and its tests, for which C++17 is enough.
 
 ```
 cmake -S . -B build

@@ -40,8 +40,14 @@ PortNames listPorts() {
 std::string SynthConnection::open(const std::string& input, const std::string& output) {
     inputName = input;
     outputName = output;
-    known = false;
-    channel = 0;
+    close(); // releases held notes on the old port and channel
+    {
+        const std::lock_guard lock(outMutex);
+        known = false;
+        held.reset();
+        pedal = false;
+        channel = 0;
+    }
     listenTo = 0;
     needsSync = false;
     reopened = 0;
@@ -64,14 +70,15 @@ std::string SynthConnection::openPorts() {
     in = std::make_unique<libremidi::midi_in>(config);
     auto newOut = std::make_unique<libremidi::midi_out>();
     const bool failed = in->open_port(*inPort).is_set() || newOut->open_port(*outPort).is_set();
-    {
-        const std::lock_guard lock(outMutex);
-        out = std::move(newOut);
-    }
     if (failed) {
-        close();
+        in.reset();
         return "Could not open the MIDI ports. Another program may be using them.";
     }
+    const std::lock_guard lock(outMutex);
+    out = std::move(newOut);
+    releaseHeld(); // again, since the port may have been dead when it was closed
+    held.reset();
+    pedal = false;
     return {};
 }
 
@@ -83,6 +90,7 @@ bool SynthConnection::portsPresent() const {
 void SynthConnection::close() {
     in.reset(); // first, so no message arrives while the rest goes away
     const std::lock_guard lock(outMutex);
+    releaseHeld();
     out.reset();
 }
 
@@ -91,8 +99,9 @@ std::optional<p6::Message> SynthConnection::identify() {
                      [](const p6::Message& r) { return r.type == p6::MessageType::InquiryReply; });
     if (m) {
         const bool one = m->channel >= 0 && m->channel < 16;
-        channel = one ? m->channel : 0;
         listenTo = one ? m->channel : -1;
+        const std::lock_guard lock(outMutex);
+        channel = one ? m->channel : 0;
         known = true;
     }
     return m;
@@ -106,10 +115,21 @@ std::optional<p6::Bytes> SynthConnection::requestGlobals() {
 }
 
 void SynthConnection::play(const std::array<std::uint8_t, 3>& m) {
-    if (!known) return;
-    p6::Bytes bytes{static_cast<std::uint8_t>((m[0] & 0xF0) | channel), m[1], m[2]};
-    if ((m[0] & 0xF0) == 0xD0) bytes.pop_back(); // channel pressure has one value
-    send(bytes);
+    const std::lock_guard lock(outMutex);
+    if (!known || out == nullptr) return;
+    const int kind = m[0] & 0xF0;
+    if (kind == 0x90 && m[2] > 0) held.set(m[1] & 0x7F);
+    else if (kind == 0x90 || kind == 0x80) held.reset(m[1] & 0x7F);
+    else if (kind == 0xB0 && m[1] == 64) pedal = m[2] >= 64;
+    p6::Bytes bytes{static_cast<std::uint8_t>(kind | channel), m[1], m[2]};
+    if (kind == 0xD0) bytes.pop_back(); // channel pressure has one value
+    sendNow(bytes);
+}
+
+void SynthConnection::releaseHeld() {
+    for (std::size_t key = 0; key < held.size(); ++key)
+        if (held.test(key)) sendNow({static_cast<std::uint8_t>(0x80 | channel), static_cast<std::uint8_t>(key), 0});
+    if (pedal) sendNow({static_cast<std::uint8_t>(0xB0 | channel), 64, 0});
 }
 
 void SynthConnection::sendParameter(p6::ParameterChange change) {
@@ -181,6 +201,10 @@ std::optional<p6::Message> SynthConnection::exchange(const p6::Bytes& message, F
 
 void SynthConnection::send(const p6::Bytes& message) {
     const std::lock_guard lock(outMutex);
+    sendNow(message);
+}
+
+void SynthConnection::sendNow(const p6::Bytes& message) {
     if (out != nullptr && !message.empty()) out->send_message(message.data(), message.size());
 }
 

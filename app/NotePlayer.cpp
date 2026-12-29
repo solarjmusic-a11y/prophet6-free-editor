@@ -4,26 +4,32 @@
 #include <pthread/qos.h>
 #elif defined(_WIN32)
 #include <windows.h>
+#include <timeapi.h>
 #endif
 
 namespace {
 constexpr std::uint8_t kNoteOff = 0x80, kNoteOn = 0x90, kControl = 0xB0, kPressure = 0xD0, kBend = 0xE0;
 constexpr std::uint8_t kPedal = 64, kAllNotesOff = 123;
 
-void becomeUrgent() {
+// Makes the current thread wake up on time.
+struct Urgent {
 #ifdef __APPLE__
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    Urgent() { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); }
 #elif defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    Urgent() {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        timeBeginPeriod(1); // else Windows rounds waits up to about 16 ms
+    }
+    ~Urgent() { timeEndPeriod(1); }
 #endif
-}
+};
 } // namespace
 
 NotePlayer::NotePlayer(std::function<void(const Message&)> s) : send(std::move(s)), sender([this] { run(); }) {}
 
 NotePlayer::~NotePlayer() {
     quit = true;
-    wake.release();
+    wakeSender();
     sender.join();
 }
 
@@ -40,33 +46,48 @@ void NotePlayer::play(const Message& message, Clock::time_point when) {
     if (isForPlaying(message)) push({message, when});
 }
 
-void NotePlayer::releaseAll() { push({{}, Clock::now()}); }
+void NotePlayer::release(Clock::time_point when) { push({{}, when}); }
+
+void NotePlayer::releaseNow() {
+    dropAll = true;
+    wakeSender();
+}
 
 void NotePlayer::push(const Item& item) {
     const auto at = written.load(std::memory_order_relaxed);
     if (at - taken.load(std::memory_order_acquire) == items.size()) {
-        overflow = true; // a lost note-off would hang, so all notes are released instead
+        dropAll = true; // a lost note-off would hang, so start again with no notes at all
     } else {
         items[at % items.size()] = item;
-        written.store(at + 1, std::memory_order_release);
+        written.store(at + 1);
     }
-    wake.release();
+    wakeSender();
+}
+
+void NotePlayer::wakeSender() {
+    if (asleep.exchange(false)) wake.release();
 }
 
 void NotePlayer::run() {
-    becomeUrgent();
+    [[maybe_unused]] const Urgent urgent;
     for (;;) {
-        wake.acquire();
-        for (;;) {
-            if (quit) return releaseHeld();
-            const auto at = taken.load(std::memory_order_relaxed);
-            if (at == written.load(std::memory_order_acquire)) break;
-            const Item item = items[at % items.size()];
-            std::this_thread::sleep_until(item.when);
-            taken.store(at + 1, std::memory_order_release);
-            pass(item.message);
+        if (quit) return releaseHeld();
+        if (dropAll.exchange(false)) {
+            taken = written.load();
+            releaseHeld();
         }
-        if (overflow.exchange(false)) releaseHeld();
+        const auto at = taken.load();
+        if (at == written.load()) {
+            asleep = true; // announced before looking once more, so nothing is missed
+            if (at == written.load() && !quit && !dropAll) wake.acquire();
+            asleep = false;
+            continue;
+        }
+        const Item item = items[at % items.size()];
+        std::this_thread::sleep_until(item.when);
+        if (quit || dropAll) continue;
+        taken = at + 1;
+        pass(item.message);
     }
 }
 

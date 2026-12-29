@@ -47,14 +47,26 @@ static void notePlayer() {
     {
         NotePlayer player([&](const Message& m) { sent.push_back(m); });
         player.play({0x90, 10, 1}, Clock::now() + 50ms); // keeps the sender waiting
-        for (int i = 0; i < 3000; ++i) player.play({0x90, 20, 1}, Clock::now());
+        for (int i = 0; i < 3000; ++i) player.play({static_cast<std::uint8_t>(i % 2 ? 0x80 : 0x90), 20, 1}, Clock::now());
         std::this_thread::sleep_for(150ms);
         player.play({0x90, 30, 1}, Clock::now());
         std::this_thread::sleep_for(50ms);
-        const Message off20 = {0x80, 20, 0}, on30 = {0x90, 30, 1};
-        const auto off = std::find(sent.begin(), sent.end(), off20), on = std::find(sent.begin(), sent.end(), on30);
-        check(off < on && on != sent.end(), "too many notes at once cannot leave one hanging");
     }
+    const Message on30 = {0x90, 30, 1};
+    const auto later = std::find(sent.begin(), sent.end(), on30);
+    check(later != sent.end(), "playing goes on after too many notes at once");
+    bool hangs = false; // key 20, when key 30 is played
+    for (auto m = sent.begin(); m != later; ++m)
+        if ((*m)[1] == 20) hangs = (*m)[0] == 0x90;
+    check(!hangs, "  and none of them hangs");
+
+    sent.clear();
+    {
+        NotePlayer player([&](const Message& m) { sent.push_back(m); });
+        player.play({0x90, 40, 1}, Clock::now() + 100ms);
+        std::this_thread::sleep_for(20ms);
+    }
+    check(sent.empty(), "nothing starts to play once the plugin is being removed");
 }
 
 // The smallest possible host.
@@ -149,19 +161,30 @@ static void withSynth() {
             first.process<clap_event_note>({note(CLAP_EVENT_NOTE_ON, 60, 1)});
             std::this_thread::sleep_for(20ms);
             return heard({0x94, 60, 127}) > 0; }), "notes reach the synth on its channel");
-        second.process<clap_event_note>({note(CLAP_EVENT_NOTE_ON, 64, 0.5)});
-        check(soon([&] { return heard({0x94, 64, 64}) == 1; }), "from the second instance too");
+        // The lower key: if stopping the first released everything, this one would go first.
+        second.process<clap_event_note>({note(CLAP_EVENT_NOTE_ON, 50, 0.5)});
+        check(soon([&] { return heard({0x94, 50, 64}) == 1; }), "from the second instance too");
         const clap_event_midi nrpn = {{sizeof(clap_event_midi), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0}, 0, {0xB0, 6, 0}};
         const clap_event_midi pressure = {nrpn.header, 0, {0xD0, 33, 0}};
         first.process<clap_event_midi>({nrpn, pressure});
         check(soon([&] { return heard({0xD4, 33}) == 1; }) && heard({0xB4, 6, 0}) == 0, "aftertouch passes, data entry does not");
         first.stop();
-        check(soon([&] { return heard({0x84, 60, 0}) == 1; }) && heard({0x84, 64, 0}) == 0, "stopping one releases its notes only");
+        check(soon([&] { return heard({0x84, 60, 0}) == 1; }) && heard({0x84, 50, 0}) == 0, "stopping one releases its notes only");
         saved = second.save();
     }
-    check(soon([&] { const auto all = played(); return std::count(all.begin(), all.end(), p6::Bytes{0x84, 64, 0}) == 1; }),
+    check(soon([&] { const auto all = played(); return std::count(all.begin(), all.end(), p6::Bytes{0x84, 50, 0}) == 1; }),
           "removing the other releases its note");
     check(saved == settings, "the ports are remembered");
+    {
+        Host only;
+        only.load(settings);
+        check(only.save() == settings, "  even if the project is saved right after opening it");
+        only.start();
+        const auto on = [&] { const auto all = played(); return std::count(all.begin(), all.end(), p6::Bytes{0x94, 70, 127}); };
+        check(soon([&] { only.process<clap_event_note>({note(CLAP_EVENT_NOTE_ON, 70, 1)}); std::this_thread::sleep_for(20ms); return on() > 0; }), "a single instance plays");
+    }
+    check(soon([&] { const auto all = played(); return !all.empty() && all.back() == p6::Bytes{0x84, 70, 0}; }),
+          "removing the last instance releases its note");
 }
 #endif
 

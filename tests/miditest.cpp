@@ -129,6 +129,20 @@ static void lostConnection() {
     check(soon([&] { return !tasks.state().connected; }, 1s) && soon([&] { return s.name() == "Program 9"; }, 10s),
           "a short interruption is not overlooked");
     check(tasks.edit({45, 12}) && soon([&] { return s.device.value(45) == 12; }), "edits work again");
+
+    const auto last = [&] { const std::lock_guard lock(s.device.mutex); return s.device.played.empty() ? p6::Bytes{} : s.device.played.back(); };
+    std::this_thread::sleep_for(1s); // until the edit is settled
+    tasks.play({0x90, 60, 100});
+    check(soon([&] { return last() == p6::Bytes{0x90, 60, 100}; }), "a note is played");
+    s.device.unplug();
+    check(soon([&] { return !tasks.state().connected; }), "the port disappears during the note");
+    tasks.play({0x80, 60, 0}); // goes nowhere
+    s.device.plugIn(s.port);
+    check(soon([&] { return last() == p6::Bytes{0x80, 60, 0}; }, 10s), "  the note is released once it is back");
+    tasks.play({0x90, 62, 100});
+    soon([&] { return last() == p6::Bytes{0x90, 62, 100}; }, 5s);
+    tasks.connect(s.port, s.port);
+    check(soon([&] { return last() == p6::Bytes{0x80, 62, 0}; }), "connecting again releases held notes");
 }
 
 static void channels(int channel) {

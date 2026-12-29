@@ -2,6 +2,7 @@
 #include "p6/SynthLink.h"
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <condition_variable>
 #include <libremidi/libremidi.hpp>
 #include <memory>
@@ -42,7 +43,8 @@ public:
     std::optional<p6::Bytes> requestGlobals();
 
     // Sends a note or playing controller on the synth's channel. For any thread. Does
-    // nothing until the synth has been identified.
+    // nothing until the synth has been identified. Notes still held when the ports are
+    // closed are released, because their ends might get lost.
     void play(const std::array<std::uint8_t, 3>& message);
 
     void sendParameter(p6::ParameterChange change);         // does not wait
@@ -58,14 +60,18 @@ private:
     bool resync();
     std::string openPorts();
     void send(const p6::Bytes& message);
+    void sendNow(const p6::Bytes& message); // with outMutex locked
+    void releaseHeld();                      // with outMutex locked
     void received(const libremidi::message& message);
 
     std::unique_ptr<libremidi::midi_in> in;
     std::unique_ptr<libremidi::midi_out> out; // changed and used only with outMutex locked
     std::mutex outMutex;
+    std::bitset<128> held; // notes; this and the next two only with outMutex locked
+    bool pedal = false;
     std::string inputName, outputName;
+    bool known = false;              // the synth has been identified on these ports
     std::atomic<int> channel{0};     // 0-15, for sending
-    std::atomic<bool> known{false};  // the synth has been identified on these ports
     std::atomic<int> listenTo{0}; // 0-15, or -1 for all channels
     bool needsSync = false; // the last request got no answer, so a late one may still come
     int reopened = 0;

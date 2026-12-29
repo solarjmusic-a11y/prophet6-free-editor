@@ -86,7 +86,10 @@ std::pair<std::string, std::string> SynthTasks::ports() const {
 }
 
 bool SynthTasks::connect(const std::string& input, const std::string& output) {
-    return start([](const State&) { return true; }, [=, this] { connectJob(input, output); });
+    if (!start([](const State&) { return true; }, [=, this] { connectJob(input, output); })) return false;
+    const std::lock_guard lock(mutex); // now rather than in the job, as a project may be saved right away
+    chosenPorts = {input, output};
+    return true;
 }
 bool SynthTasks::backUp() {
     return start([](const State& s) { return s.connected; }, [this] { backUpJob(); });
@@ -276,7 +279,6 @@ void SynthTasks::connectJob(const std::string& input, const std::string& output)
     {
         const std::lock_guard lock(mutex);
         current.backedUp = false;
-        chosenPorts = {input, output};
     }
     if (const auto error = link.open(input, output); !error.empty()) return say(error);
     auto id = link.identify();

@@ -23,6 +23,7 @@ target_include_directories(p6app PUBLIC .)
 target_link_libraries(p6app PUBLIC p6core libremidi::libremidi)
 if(WIN32)
   target_compile_definitions(p6app PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+  target_link_libraries(p6app PUBLIC winmm)
 endif()
 
 add_library(p6ui STATIC Controls.cpp SoundPanel.cpp MainView.cpp)

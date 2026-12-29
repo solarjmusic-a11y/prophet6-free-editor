@@ -20,9 +20,12 @@ public:
     explicit NotePlayer(std::function<void(const Message&)> send);
     ~NotePlayer(); // releases held notes
 
-    // For one thread at a time, normally the audio thread. They neither lock nor allocate.
-    void play(const Message& message, Clock::time_point when); // in the order of time
-    void releaseAll();
+    // For the audio thread only, in the order of time. They never wait and never allocate.
+    void play(const Message& message, Clock::time_point when);
+    void release(Clock::time_point when); // all held notes
+
+    // From any thread: forgets what is waiting and releases all held notes.
+    void releaseNow();
 
     // Whether the synth uses it for playing. Everything else could change the sound behind the
     // editor's back: above all NRPNs, of which hosts are known to repeat parts with the value 0.
@@ -34,6 +37,7 @@ private:
         Clock::time_point when;
     };
     void push(const Item& item);
+    void wakeSender();
     void run();
     void pass(const Message& message);
     void releaseHeld();
@@ -41,8 +45,9 @@ private:
     const std::function<void(const Message&)> send;
     std::array<Item, 1024> items; // a ring: written at `written`, read at `taken`
     std::atomic<std::size_t> written{0}, taken{0};
-    std::atomic<bool> overflow{false}, quit{false};
-    std::counting_semaphore<1 << 30> wake{0};
+    std::atomic<bool> dropAll{false}, quit{false};
+    std::atomic<bool> asleep{false}; // so that the audio thread wakes the sender only if needed
+    std::counting_semaphore<1 << 20> wake{0};
 
     // Sender thread only.
     std::bitset<128> held;

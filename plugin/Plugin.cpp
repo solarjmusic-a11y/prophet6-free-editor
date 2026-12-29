@@ -63,9 +63,9 @@ private:
         sampleRate = rate;
         return true;
     }
-    void deactivate() noexcept override { notes.releaseAll(); }
-    void stopProcessing() noexcept override { notes.releaseAll(); }
-    void reset() noexcept override { notes.releaseAll(); }
+    void deactivate() noexcept override { notes.releaseNow(); }
+    void stopProcessing() noexcept override { notes.release(Clock::now()); }
+    void reset() noexcept override { notes.release(Clock::now()); }
 
     clap_process_status process(const clap_process* p) noexcept override {
         for (std::uint32_t o = 0; o < p->audio_outputs_count; ++o) { // the sound comes from the synth itself
@@ -93,10 +93,8 @@ private:
         } else if (event.type == CLAP_EVENT_NOTE_ON || event.type == CLAP_EVENT_NOTE_OFF || event.type == CLAP_EVENT_NOTE_CHOKE) {
             const auto& note = reinterpret_cast<const clap_event_note&>(event);
             const bool on = event.type == CLAP_EVENT_NOTE_ON;
-            if (note.key < 0 || note.key > 127) { // -1 means every key
-                if (!on) notes.releaseAll();
-                return;
-            }
+            if (note.key == -1 && !on) return notes.release(when); // every key
+            if (note.key < 0 || note.key > 127) return;
             const auto velocity = std::clamp(std::lround(note.velocity * 127), on ? 1L : 0L, 127L);
             notes.play({static_cast<std::uint8_t>(on ? 0x90 : 0x80), static_cast<std::uint8_t>(note.key),
                         static_cast<std::uint8_t>(velocity)}, when);
@@ -105,7 +103,8 @@ private:
 
     bool implementsAudioPorts() const noexcept override { return true; }
     std::uint32_t audioPortsCount(bool input) const noexcept override { return input ? 0 : 1; }
-    bool audioPortsInfo(std::uint32_t, bool, clap_audio_port_info* info) const noexcept override {
+    bool audioPortsInfo(std::uint32_t index, bool input, clap_audio_port_info* info) const noexcept override {
+        if (input || index != 0) return false;
         *info = {};
         std::strcpy(info->name, "Silent output"); // hosts expect an instrument to have one
         info->flags = CLAP_AUDIO_PORT_IS_MAIN;
@@ -117,7 +116,8 @@ private:
 
     bool implementsNotePorts() const noexcept override { return true; }
     std::uint32_t notePortsCount(bool input) const noexcept override { return input ? 1 : 0; }
-    bool notePortsInfo(std::uint32_t, bool, clap_note_port_info* info) const noexcept override {
+    bool notePortsInfo(std::uint32_t index, bool input, clap_note_port_info* info) const noexcept override {
+        if (!input || index != 0) return false;
         *info = {};
         info->supported_dialects = CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP;
         info->preferred_dialect = CLAP_NOTE_DIALECT_MIDI;
@@ -165,18 +165,23 @@ private:
         return !floating && std::strcmp(api, CLAP_WINDOW_API_COCOA) == 0;
 #endif
     }
-    bool guiCreate(const char*, bool) noexcept override {
+    bool guiCreate(const char* api, bool floating) noexcept override {
+        if (api == nullptr || !guiIsApiSupported(api, floating)) return false;
         if (!editor) editor = std::make_unique<Editor>(*tasks);
         return true;
     }
     void guiDestroy() noexcept override { editor.reset(); }
     bool guiSetParent(const clap_window* parent) noexcept override {
-        if (!editor) return false;
+        if (!editor || parent == nullptr || parent->ptr == nullptr) return false;
+        std::uint32_t oldWidth = 0, oldHeight = 0, width = 0, height = 0;
+        guiGetSize(&oldWidth, &oldHeight);
         editor->window.show(parent->ptr);
+        guiGetSize(&width, &height); // differs if this screen has another scale than expected
+        if ((width != oldWidth || height != oldHeight) && _host.canUseGui()) _host.guiRequestResize(width, height);
         return true;
     }
     bool guiShow() noexcept override { return editor != nullptr; }
-    bool guiHide() noexcept override { return editor != nullptr; }
+    bool guiHide() noexcept override { return false; } // hosts then hide or close their own window
     bool guiSetScale(double) noexcept override { return false; } // the window finds out by itself
     bool guiCanResize() const noexcept override { return true; }
     bool guiGetResizeHints(clap_gui_resize_hints_t* hints) noexcept override {
@@ -184,11 +189,7 @@ private:
         hints->can_resize_horizontally = hints->can_resize_vertically = true;
         return true;
     }
-    bool guiAdjustSize(std::uint32_t* width, std::uint32_t* height) noexcept override {
-        if (!editor) return false;
-        editor->window.adjustWindowDimensions(width, height, true, true);
-        return true;
-    }
+    bool guiAdjustSize(std::uint32_t*, std::uint32_t*) noexcept override { return editor != nullptr; } // any size will do
     // Hosts count in points on a Mac and in pixels on Windows.
     bool guiSetSize(std::uint32_t width, std::uint32_t height) noexcept override {
         if (!editor) return false;
