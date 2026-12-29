@@ -49,6 +49,9 @@ While nobody changes anything, the editor sends nothing to the synth. It only lo
 - The sound is read after connecting, after a program change, and after a backup or mapping. It is not read after an edit.
 - An edit is four separate messages, and losing one can leave a parameter at 0. The last value is therefore sent once more
   after 0.3 s without changes. An edit that the synth ignores or loses twice is not noticed.
+- The MIDI channel is asked for when connecting. After that the synth is asked again only if a message arrives on another
+  channel, or if it reports a new channel (NRPN 1026). Whether a real synth reports it is not known. If it does not, the new
+  channel is found when a knob is turned or a program is chosen on the synth.
 - A synth switched off behind a MIDI interface is noticed only at the next read, because the interface's port stays.
 
 Assumptions, not all confirmed on a real synth:

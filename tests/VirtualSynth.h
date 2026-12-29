@@ -52,6 +52,13 @@ struct VirtualSynth {
         for (std::size_t i = 0; i < first.size(); ++i) { sendCc(channelA, first[i]); sendCc(channelB, second[i]); }
     }
     void sendCc(int channel, p6::ControlChange cc) { out->send_message(0xB0 | channel, cc.controller, cc.value); }
+    void setChannel(int channel, bool tell) { // in the synth's Globals
+        const std::lock_guard lock(mutex);
+        if (tell) // on the old channel, the harder case: on the new one any message is a hint
+            for (const auto cc : p6::encodeNrpn({p6::kMidiChannelNrpn, channel > 15 ? 0 : channel + 1}))
+                sendCc(synth.channel > 15 ? 0 : synth.channel, cc);
+        synth.channel = channel;
+    }
     void choose(int program) {
         const std::lock_guard lock(mutex);
         synth.editBuffer = synth.stored({0, program});

@@ -239,10 +239,66 @@ static void lostReplies() {
     check(s.link.requestEditBuffer().has_value() && s.link.timesReopened() == 1, "recovers by reopening the ports");
 }
 
+// Someone changes the MIDI channel on the synth while we are connected.
+static void newChannel() {
+    LiveSession s;
+    auto& tasks = s.tasks;
+    s.device.synth.channel = 1;
+    s.connect();
+    std::size_t seen = 0;
+    int told = 0;
+    const auto toldAgain = [&] { // the log line comes after the sound has been dropped
+        const int before = told;
+        for (const auto& line : tasks.logSince(seen)) told += line.find("MIDI channel is now") != std::string::npos ? 1 : 0;
+        return told > before;
+    };
+    const auto last = [&] { const std::lock_guard lock(s.device.mutex); return s.device.played.empty() ? p6::Bytes{} : s.device.played.back(); };
+    const auto works = [&](int channel, int value, const char* what) {
+        const bool edited = soon([&] { return tasks.edit({45, value}); }) && soon([&] { return s.device.value(45) == value; });
+        tasks.play({0x90, 60, static_cast<std::uint8_t>(value)});
+        check(edited && soon([&] { return last() == p6::Bytes{static_cast<std::uint8_t>(0x90 | channel), 60, static_cast<std::uint8_t>(value)}; }), what);
+    };
+    works(1, 70, "edits and notes on the first channel");
+
+    s.device.setChannel(4, true);
+    check(soon(toldAgain), "a reported new channel is followed");
+    works(4, 71, "  edits and notes reach it");
+
+    s.device.setChannel(8, false);
+    s.device.turnKnob({46, 30});
+    check(soon(toldAgain) && soon([&] { return s.shown(46) == 30; }), "one not reported is found with the next knob, which counts");
+    works(8, 72, "  edits and notes reach it");
+
+    s.device.setChannel(127, true);
+    check(soon(toldAgain), "all channels");
+    works(0, 73, "  edits and notes reach it");
+    s.device.setChannel(4, false);
+    s.device.turnKnob({46, 31});
+    check(soon(toldAgain) && soon([&] { return s.shown(46) == 31; }), "from all channels to one, not reported");
+    works(4, 74, "  edits and notes reach it");
+
+    const auto questions = [&](const std::vector<int>& strangers) {
+        std::this_thread::sleep_for(1500ms); // until nothing is left to send or to ask
+        const int before = s.device.received;
+        for (int i = 0; i < 30; ++i) { // other devices behind the synth
+            for (const int c : strangers)
+                for (const auto cc : p6::encodeNrpn({45, i})) s.device.sendCc(c, cc);
+            std::this_thread::sleep_for(50ms);
+        }
+        std::this_thread::sleep_for(500ms);
+        return s.device.received - before;
+    };
+    check(questions({2}) == 1, "a stranger is asked about once");
+    check(questions({2}) == 0, "  and not again");
+    const int more = questions({2, 3, 5});
+    check(more >= 1 && more <= 2 && s.shown(45) == 74, "more strangers are asked about once, and ignored");
+    check(!toldAgain() && told == 4, "each change is explained once");
+}
+
 // Runs the named parts, or all of them. They are independent, so they can run at the same time.
 int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, std::function<void()>>> parts = {
-        {"live", liveSync}, {"dumps", missingDumps}, {"lost", lostConnection}, {"channels", [] { channels(5); channels(127); }},
+        {"live", liveSync}, {"dumps", missingDumps}, {"lost", lostConnection}, {"channels", [] { channels(5); channels(127); }}, {"newchannel", newChannel},
         {"jobs", jobs}, {"mapping", mapping}, {"replies", lostReplies}};
     const std::vector<std::string> wanted(argv + 1, argv + argc);
     std::size_t ran = 0;
