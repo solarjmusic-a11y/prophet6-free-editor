@@ -15,6 +15,8 @@ class SynthTasks {
 public:
     struct State {
         bool busy = false, connected = false, backedUp = false;
+        bool canAudition = false;
+        bool auditioning = false; // endAudition() can put the sound from before back
         double progress = 0;
     };
 
@@ -25,6 +27,12 @@ public:
     bool connect(const std::string& input, const std::string& output);
     bool backUp();
     bool mapParameters(); // only after a complete backup
+
+    // Plays a program without storing it: it replaces the current sound, which is kept first.
+    // Stored programs are not touched. False also while there is no current sound to keep.
+    bool audition(const p6::Program& program);
+    bool endAudition(); // puts the sound from before the first audition back
+
     void cancel() { cancelled = true; }
 
     // Changes the current sound, here at once and on the synth a moment later.
@@ -41,6 +49,7 @@ public:
     ClockSender& clock() { return clockSender; }
 
     State state() const;
+    const std::filesystem::path& backupFolder() const { return folder; }
     std::pair<std::string, std::string> ports() const; // input and output of the last connect()
     void say(const std::string& line);
     std::vector<std::string> logSince(std::size_t& seen) const; // the lines after the first `seen`, which it updates
@@ -48,7 +57,8 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
 
-    bool start(bool (*allowed)(const State&), std::function<void()> job);
+    bool start(const std::function<bool(const State&)>& allowed, std::function<void()> job);
+    bool auditionPossible() const;
     void run();
     void synthChanged(const SynthEvent& event); // called on the MIDI thread
     void runJob(const std::function<void()>& work);
@@ -61,6 +71,10 @@ private:
     void connectJob(const std::string& input, const std::string& output);
     void backUpJob();
     void mapJob();
+    void auditionJob(const p6::Program& program);
+    bool keepSound();
+    void endAuditionJob();
+    void forgetAudition();
     p6::Progress progress();
     std::filesystem::path newFile(const std::string& prefix, const std::string& extension) const;
     bool save(const std::filesystem::path& file, const p6::Bytes& data);
@@ -75,6 +89,7 @@ private:
     State current;
     std::pair<std::string, std::string> chosenPorts;
     p6::LiveSync sync;
+    std::optional<p6::Program> soundBefore; // while auditioning
     int changesSeen = 0; // made on the synth
     unsigned channelHints = 0; // that the synth's MIDI channel may be another one now
     Clock::time_point lastChange;

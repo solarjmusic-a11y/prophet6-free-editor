@@ -1,4 +1,5 @@
 #include "SynthTasks.h"
+#include "Paths.h"
 #include "p6/Backup.h"
 #include "p6/ByteMapper.h"
 #include <algorithm>
@@ -21,11 +22,6 @@ constexpr auto kPortCheck = 250ms;     // between looks whether the ports still 
 constexpr auto kReconnect = 3s;        // between attempts to reconnect
 constexpr auto kChannelCheck = 1s;     // between questions about the MIDI channel, asked only if something hints at a new one
 constexpr auto kReadRetry = 10s;       // between attempts to read the sound if the synth does not send it
-
-std::string text(const std::filesystem::path& p) {
-    const auto u = p.u8string();
-    return {u.begin(), u.end()};
-}
 
 const char* describe(p6::MapStatus s) {
     switch (s) {
@@ -66,7 +62,9 @@ SynthTasks::~SynthTasks() {
 
 SynthTasks::State SynthTasks::state() const {
     const std::lock_guard lock(mutex);
-    return current;
+    auto s = current;
+    s.canAudition = auditionPossible();
+    return s;
 }
 
 void SynthTasks::say(const std::string& line) {
@@ -106,7 +104,17 @@ bool SynthTasks::mapParameters() {
     return start([](const State& s) { return s.connected && s.backedUp; }, [this] { mapJob(); });
 }
 
-bool SynthTasks::start(bool (*allowed)(const State&), std::function<void()> job) {
+bool SynthTasks::audition(const p6::Program& program) {
+    return start([this](const State&) { return auditionPossible(); }, [this, program] { auditionJob(program); });
+}
+bool SynthTasks::endAudition() {
+    return start([](const State& s) { return s.connected && s.auditioning; }, [this] { endAuditionJob(); });
+}
+
+// Call with the mutex locked. Without a sound, there would be nothing to put back.
+bool SynthTasks::auditionPossible() const { return current.connected && !current.busy && (soundBefore || sync.sound()); }
+
+bool SynthTasks::start(const std::function<bool(const State&)>& allowed, std::function<void()> job) {
     {
         const std::lock_guard lock(mutex);
         if (current.busy || !allowed(current)) return false;
@@ -139,7 +147,10 @@ void SynthTasks::synthChanged(const SynthEvent& event) {
     {
         const std::lock_guard lock(mutex);
         if (event.channelHints != 0) channelHints |= event.channelHints;
-        else if (event.programChanged) sync.programChanged();
+        else if (event.programChanged) {
+            sync.programChanged();
+            if (!current.busy) forgetAudition(); // chosen on the synth, so the sound before is no longer wanted
+        }
         else sync.receive(event.change);
         ++changesSeen;
         lastChange = Clock::now();
@@ -337,10 +348,59 @@ void SynthTasks::backUpJob() {
 
     const auto file = newFile(r.complete() ? "Prophet-6 backup" : "Prophet-6 INCOMPLETE backup", ".syx");
     if (!save(file, r.syx)) return;
-    say("Saved " + std::to_string(r.saved) + " programs to " + text(file));
+    say("Saved " + std::to_string(r.saved) + " programs to " + pathText(file));
     if (!r.complete()) return say("This backup is incomplete. Run it again before going on.");
     const std::lock_guard lock(mutex);
     current.backedUp = true;
+}
+
+void SynthTasks::auditionJob(const p6::Program& program) {
+    if (!state().auditioning && !keepSound()) return;
+    link.sendEditBuffer(program);
+}
+
+// Reads the sound from the synth, because our copy lacks what the synth does not
+// tell us, such as new sequencer steps.
+bool SynthTasks::keepSound() {
+    for (int round = 0; round < 2; ++round) { // the second one repeats the edits, as followSynth() would
+        const auto next = [this] { const std::lock_guard lock(mutex); return sync.takeNext(); };
+        while (const auto change = next()) link.setParameter(*change);
+        const std::lock_guard lock(mutex);
+        sync.settle();
+    }
+    std::optional<p6::Program> sound;
+    for (int attempt = 0; attempt < 3 && !sound; ++attempt) sound = link.requestEditBuffer();
+    if (!sound) {
+        say("The synth did not send its current sound, so nothing was auditioned.");
+        return false;
+    }
+    const std::lock_guard lock(mutex);
+    if (!sync.sound()) return false; // another program was chosen on the synth just now
+    soundBefore = std::move(sound);
+    current.auditioning = true;
+    return true;
+}
+
+void SynthTasks::endAuditionJob() {
+    std::optional<p6::Program> before;
+    {
+        const std::lock_guard lock(mutex);
+        before = soundBefore;
+    }
+    if (!before) return;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        link.sendEditBuffer(*before);
+        if (link.requestEditBuffer() != before) continue;
+        const std::lock_guard lock(mutex);
+        return forgetAudition();
+    }
+    say("Could not confirm that your sound is back. Try again.");
+}
+
+// Call with the mutex locked.
+void SynthTasks::forgetAudition() {
+    soundBefore.reset();
+    current.auditioning = false;
 }
 
 void SynthTasks::mapJob() {
@@ -367,7 +427,7 @@ void SynthTasks::mapJob() {
     const auto file = newFile("Prophet-6 byte map", ".csv");
     if (save(file, p6::Bytes(content.begin(), content.end())))
         say("Mapped " + std::to_string(mapped) + " of " + std::to_string(p6::programParameters().size())
-            + " parameters. Report: " + text(file));
+            + " parameters. Report: " + pathText(file));
     say(r.restored ? "The original sound is back."
                    : "Could not confirm that the original sound is back. Reselect the program on the synth; "
                      "stored programs were not touched.");
@@ -394,6 +454,6 @@ bool SynthTasks::save(const std::filesystem::path& file, const p6::Bytes& data) 
     std::ifstream in(file, std::ios::binary);
     const p6::Bytes check{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     if (check == data) return true;
-    say("Could not write " + text(file) + " correctly. Do not rely on it.");
+    say("Could not write " + pathText(file) + " correctly. Do not rely on it.");
     return false;
 }

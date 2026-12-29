@@ -1,5 +1,6 @@
 #include "p6/Backup.h"
 #include "p6/ByteMapper.h"
+#include "p6/Library.h"
 #include "p6/LiveSync.h"
 #include "p6/SimulatedSynth.h"
 #include "p6/Values.h"
@@ -443,6 +444,38 @@ static void dragging() {
     CHECK(d.move(cutoff, 2, true) == 100 && d.move(cutoff, 4, true) == 101); // 6 pixels for one fine step
 }
 
+static void library() {
+    auto brass = randomProgram(1), bass = randomProgram(2), pad = randomProgram(3);
+    brass.setName("Big Brass");
+    bass.setName("Acid Bass");
+    pad.setName("Pad 7");
+    Bytes file{0x00, 0x01}; // stray bytes
+    const auto add = [&](const Bytes& m) { file.insert(file.end(), m.begin(), m.end()); };
+    add(makeProgramDump({4, 7}, brass));
+    add(makeProgramDump({0, 0}, bass));
+    auto broken = makeProgramDump({1, 1}, pad);
+    broken.erase(broken.begin() + 100);
+    add(broken);
+    add(makeEditBufferDump(pad));
+    add(makeDeviceInquiry());
+    const auto found = readLibrary(file);
+    CHECK(found.damaged == 1 && found.entries.size() == 3);
+    if (found.entries.size() != 3) return;
+    CHECK(found.entries[0].slot == Slot({4, 7}) && found.entries[0].program == brass);
+    CHECK(found.entries[1].slot == Slot({0, 0}) && found.entries[1].program == bass);
+    CHECK(!found.entries[2].slot && found.entries[2].program == pad);
+    CHECK(readLibrary({}).entries.empty());
+
+    CHECK(slotText({0, 0}) == "000" && slotText({0, 42}) == "042" && slotText({9, 99}) == "999");
+    const auto count = [&](const char* search) {
+        return std::count_if(found.entries.begin(), found.entries.end(), [&](const auto& e) { return matches(e, search); });
+    };
+    CHECK(count("") == 3 && count("  ") == 3 && count("BASS") == 1 && count("bra") == 1 && count("nothing") == 0);
+    CHECK(count("ss b") == 2);    // each word anywhere
+    CHECK(count("big bass") == 0); // but all of them
+    CHECK(count("407") == 1 && count("40 brass") == 1 && count("7") == 2);
+}
+
 int main() {
     const std::pair<const char*, std::function<void()>> tests[] = {
         {"packing", packing}, {"messages", messages}, {"damaged messages", damagedMessages},
@@ -451,7 +484,7 @@ int main() {
         {"mapper reports problems", mapperReportsProblems},
         {"mapper cancel", mapperCancel}, {"backup", backup},
         {"live edits", liveEdits}, {"live synth changes", liveSynthChanges},
-        {"live settling", liveSettling}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
+        {"live settling", liveSettling}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}, {"library", library}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

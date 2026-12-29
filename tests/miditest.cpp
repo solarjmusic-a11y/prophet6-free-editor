@@ -295,11 +295,79 @@ static void newChannel() {
     check(!toldAgain() && told == 4, "each change is explained once");
 }
 
+static void audition() {
+    LiveSession s;
+    auto& tasks = s.tasks;
+    p6::Program other;
+    other.data.fill(3);
+    other.setName("Other");
+    check(!tasks.audition(other), "no audition before connecting");
+    s.connect();
+    std::vector<p6::Program> stored;
+    const auto allStored = [&] {
+        const std::lock_guard lock(s.device.mutex);
+        std::vector<p6::Program> all;
+        for (int i = 0; i < 1000; ++i) all.push_back(s.device.synth.stored({i / 100, i % 100}));
+        return all;
+    };
+    const auto playing = [&] { const std::lock_guard lock(s.device.mutex); return s.device.synth.editBuffer; };
+    stored = allStored();
+
+    s.device.turnKnob({47, 1});
+    check(soon([&] { return s.shown(47) == 1; }), "an unsaved change on the synth");
+    { const std::lock_guard lock(s.device.mutex); s.device.synth.editBuffer.data[600] = 77; } // a sequencer step, not reported
+    tasks.edit({46, 44});
+    auto mine = tasks.sound(); // the edit has not been sent yet
+    if (mine) mine->data[600] = 77;
+    check(tasks.state().canAudition && tasks.audition(other), "audition");
+    wait(tasks);
+    check(soon([&] { return playing() == other && s.name() == "Other"; }) && tasks.state().auditioning, "the program plays, and shows here");
+    check(tasks.edit({45, 9}) && soon([&] { return s.device.value(45) == 9; }), "and can be edited");
+    auto third = other;
+    third.setName("Third");
+    check(tasks.audition(third), "another one");
+    wait(tasks);
+    check(soon([&] { return playing() == third; }), "plays too");
+    check(tasks.endAudition(), "back");
+    wait(tasks);
+    check(mine && playing() == *mine && !tasks.state().auditioning, "the first sound is back, with every unsaved change");
+    check(!tasks.endAudition(), "which happens once");
+    check(allStored() == stored, "no stored program was changed");
+
+    check(soon([&] { return s.name() == "Program 0"; }), "in step again");
+    tasks.audition(other);
+    wait(tasks);
+    s.device.choose(7);
+    check(soon([&] { return !tasks.state().auditioning; }), "choosing a program on the synth ends the audition");
+    check(!tasks.state().canAudition && !tasks.audition(other), "and there is nothing to keep until that one is read");
+    check(soon([&] { return s.name() == "Program 7"; }), "it is read");
+
+    const auto setDumps = [&](bool on) { const std::lock_guard lock(s.device.mutex); s.device.synth.sendsDumps = on; };
+    setDumps(false);
+    tasks.audition(other);
+    wait(tasks);
+    check(!tasks.state().auditioning && playing().name() == "Program 7", "a sound that cannot be read is not replaced");
+    setDumps(true);
+    check(soon([&] { return s.name() == "Program 7"; }, 15s), "it is read again");
+    tasks.audition(other);
+    wait(tasks);
+    check(soon([&] { return s.name() == "Other"; }), "now it can be");
+    setDumps(false);
+    tasks.endAudition();
+    wait(tasks);
+    check(tasks.state().auditioning, "an unconfirmed return can be tried again");
+    setDumps(true);
+    { const std::lock_guard lock(s.device.mutex); s.device.synth.editBuffer = other; } // as if the first try got lost
+    tasks.endAudition();
+    wait(tasks);
+    check(!tasks.state().auditioning && playing().name() == "Program 7", "and then works");
+}
+
 // Runs the named parts, or all of them. They are independent, so they can run at the same time.
 int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, std::function<void()>>> parts = {
         {"live", liveSync}, {"dumps", missingDumps}, {"lost", lostConnection}, {"channels", [] { channels(5); channels(127); }}, {"newchannel", newChannel},
-        {"jobs", jobs}, {"mapping", mapping}, {"replies", lostReplies}};
+        {"jobs", jobs}, {"audition", audition}, {"mapping", mapping}, {"replies", lostReplies}};
     const std::vector<std::string> wanted(argv + 1, argv + argc);
     std::size_t ran = 0;
     for (const auto& [name, run] : parts) {

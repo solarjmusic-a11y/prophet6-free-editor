@@ -1,7 +1,10 @@
 // Works the controls the way the mouse and keyboard would, without a window.
+#include "LibraryView.h"
 #include "OscillatorSection.h"
+#include "Paths.h"
 #include "SoundPanel.h"
 #include <embedded/fonts.h>
+#include <fstream>
 #include <iostream>
 #include <map>
 
@@ -268,6 +271,90 @@ int main() {
     }
 
     {
+        namespace fs = std::filesystem;
+        const auto folder = fs::temp_directory_path() / ("p6 library test " + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto write = [&](const fs::path& file, int count, const std::string& prefix, int hoursAgo) {
+            fs::create_directories(file.parent_path());
+            {
+                std::ofstream out(file, std::ios::binary);
+                for (int i = 0; i < count; ++i) {
+                    p6::Program p;
+                    p.setName(prefix + " " + std::to_string(i));
+                    const auto dump = p6::makeProgramDump({i / 100, i % 100}, p);
+                    out.write(reinterpret_cast<const char*>(dump.data()), static_cast<std::streamsize>(dump.size()));
+                }
+            }
+            fs::last_write_time(file, fs::file_time_type::clock::now() - std::chrono::hours(hoursAgo));
+        };
+        LibraryView view(font, folder);
+        view.setBounds(0, 0, 740, 350);
+        std::vector<std::string> played;
+        int putBack = 0;
+        view.onAudition = [&](const p6::Program& p) { played.push_back(p.name()); };
+        view.onPutBack = [&] { ++putBack; };
+        check(view.status().find("No backup yet") == 0, "without backups the library says what to do");
+
+        write(folder / "old.syx", 5, "Old", 2);
+        write(folder / "new.syx", 1000, "New", 1);
+        view.refresh();
+        check(view.status() == "1000 of 1000 programs", "the newest backup is opened");
+        auto& list = view.programs();
+        check(list.scrollableHeight() == 250 * 22, "all of it can be scrolled to");
+        const float row = 22, column = (740 - 20) / 4.0f; // four columns fit
+        list.processMouseDown(at(column * 1.5f, row * 2.5f, 1));
+        check(list.selected() && list.selected()->program.name() == "New 9", "a click selects");
+        list.processMouseDown(at(column * 1.5f, row * 2.5f, 2));
+        check(played.empty(), "nothing can be auditioned without a synth");
+        view.allow(true, false);
+        list.processMouseDown(at(column * 1.5f, row * 2.5f, 2));
+        check(played == std::vector<std::string>{"New 9"}, "a double-click auditions");
+        list.processMouseDown(at(column * 2.5f, row * 2.5f, 2));
+        check(played.size() == 1 && list.selected()->program.name() == "New 10", "but not the neighbour of the first click");
+
+        list.setYPosition(row * 100);
+        list.processMouseDown(at(5, 5));
+        check(list.selected()->program.name() == "New 400", "a click after scrolling");
+        list.setYPosition(1e6f);
+        view.setBounds(0, 0, 740, 360);
+        list.processMouseDown(at(5, list.height() - 5));
+        check(list.selected()->program.name() == "New 996", "the last row can be reached, also after resizing");
+
+        view.search().setText("new 99");
+        view.search().onTextChange().callback();
+        check(view.status() == "19 of 1000 programs" && list.selected() && list.selected()->program.name() == "New 996", "search keeps a selection it finds");
+        list.processMouseDown(at(5, 5));
+        check(list.selected()->program.name() == "New 99", "clicks go to what was found");
+        list.processMouseDown(at(5, row * 5));
+        check(list.selected()->program.name() == "New 99", "a click below the list changes nothing");
+        view.search().setText("new 1");
+        view.search().onTextChange().callback();
+        list.setYPosition(row * 10);
+        view.search().setText("new");
+        view.search().onTextChange().callback();
+        check(list.yPosition() == 0, "a new search starts at the top");
+        view.search().setText("nothing");
+        view.search().onTextChange().callback();
+        check(!list.selected(), "a selection that is not found is gone");
+        view.search().escapePressed();
+        check(view.status() == "1000 of 1000 programs", "Escape clears the search");
+
+        const auto dropped = folder / "elsewhere" / pathFrom("b\xC3\xA4nk.syx");
+        write(dropped, 3, "Dropped", 0);
+        view.dropFiles({pathText(dropped)});
+        check(view.status() == "3 of 3 programs", "a dropped file is opened, whatever its name");
+        write(folder / "newer.syx", 7, "Newer", 0);
+        view.refresh();
+        check(view.status() == "3 of 3 programs", "and stays when there is a new backup");
+        { std::ofstream(folder / "elsewhere" / "text.syx") << "not a bank"; }
+        view.dropFiles({pathText(folder / "elsewhere" / "text.syx")});
+        check(view.status().find("No Prophet-6 programs") == 0, "a file without programs is refused");
+        list.processMouseDown(at(5, 5));
+        check(list.selected() && list.selected()->program.name() == "Dropped 0", "and the old list stays");
+        fs::remove_all(folder);
+        check(putBack == 0, "nothing was put back by itself");
+    }
+
+    {
         Focus focus;
         visage::Frame window;
         SoundPanel panel(font, edit);
@@ -276,8 +363,9 @@ int main() {
         window.setBounds(0, 0, 760, 700);
         panel.setBounds(0, 0, 740, 351);
 
-        auto* filter = panel.section(0);
-        check(filter != nullptr && panel.tabCount() == 1 && panel.activeTab() == 0, "SoundPanel starts with Filter tab");
+        auto *oscillators = panel.section(0), *filter = panel.section(1);
+        check(dynamic_cast<OscillatorSection*>(oscillators) && filter && panel.activeTab() == 0 && oscillators->isVisible() && !filter->isVisible(),
+              "SoundPanel starts with the oscillators");
         check(filter && fitsWithoutOverlap(panel, *filter, filter->children()), "FilterSection controls fit and do not overlap");
         panel.setBounds(0, 0, 740, 351);
 
@@ -324,27 +412,18 @@ int main() {
         check(allEdited, "FilterSection: each control sends the right NRPN and value");
 
         // Tab switching hides the old section, shows the new one, and keeps the sound in sync.
-        struct DummySection : Section {
-            DummySection(const visage::Font& f, EditCallback cb) : Section(std::move(cb)), k(62, "Volume", f) { add(k); }
-            Knob k;
-        };
         edits.clear();
-        auto second = std::make_unique<DummySection>(font, edit);
-        auto* secondPtr = second.get();
-        program.data[static_cast<std::size_t>(p6::findParameter(62)->offset)] = 99;
+        program.data[static_cast<std::size_t>(p6::findParameter(2)->offset)] = 99;
         panel.show(program);
-        panel.addSection("Second", std::move(second));
-        check(panel.tabCount() == 2 && panel.activeTab() == 0 && filter->isVisible() && !secondPtr->isVisible(),
-              "adding a second tab keeps the first active");
         panel.processMouseDown(at(130, 12)); // click second tab
-        check(panel.activeTab() == 1 && !filter->isVisible() && secondPtr->isVisible() &&
-                  secondPtr->control(62)->shown() == 99 && edits.empty(),
+        check(panel.activeTab() == 1 && filter->isVisible() && !oscillators->isVisible() && filter->control(45)->shown(),
               "clicking a tab switches sections and shows the current sound");
         panel.processMouseDown(at(20, 12)); // click first tab
-        check(panel.activeTab() == 0 && filter->isVisible() && !secondPtr->isVisible(), "clicking first tab switches back");
+        check(panel.activeTab() == 0 && !filter->isVisible() && oscillators->isVisible() && oscillators->control(2)->shown() == 99 && edits.empty(),
+              "clicking first tab switches back");
 
         panel.show(std::nullopt);
-        check(edits.empty() && !filter->control(49)->shown() && !secondPtr->control(62)->shown(),
+        check(edits.empty() && !filter->control(49)->shown() && !oscillators->control(2)->shown(),
               "clearing the sound clears all tabs without sending");
         window.setEventHandler(nullptr);
     }

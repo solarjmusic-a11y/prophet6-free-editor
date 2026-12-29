@@ -1,5 +1,6 @@
 #include "SoundPanel.h"
 #include "FilterSection.h"
+#include "OscillatorSection.h"
 #include <algorithm>
 
 namespace {
@@ -9,6 +10,7 @@ constexpr unsigned kText = 0xffd8dce0, kDimText = 0xff8a929b, kAccent = 0xffff9a
 } // namespace
 
 SoundPanel::SoundPanel(const visage::Font& f, Section::EditCallback edit) : font(f) {
+    addSection("Oscillators", std::make_unique<OscillatorSection>(font, edit));
     addSection("Filter", std::make_unique<FilterSection>(font, std::move(edit)));
 }
 

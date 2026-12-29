@@ -3,13 +3,22 @@
 A free and open source editor and librarian for the Sequential Prophet-6, for macOS and Windows.
 Formats: VST3, AU (macOS), CLAP and standalone.
 
-**Status: early development.** The standalone app can connect to a synth, back up all programs and find where each
-parameter is stored. It also follows the current sound live and has
-the first controls to edit it: the low-pass and high-pass filters and their envelope. The plugin versions are new and have not been tried in a DAW yet.
-Connecting, backing up and following changes made on the synth work on a real synth. Editing from the app is not checked on one yet.
+**Status: early development.** The editor can connect to a synth, back up all programs, follow the current sound live, and
+has the first controls to edit it: oscillators, mixer, slop, glide, filters and the filter envelope. This works on a Prophet-6 Module, also as a plugin in
+Ableton Live on a Mac. The library is new and has not been tried on a real synth yet. Nobody has tried it on Windows yet.
 
 Drag a knob up or right, with Shift for fine steps. The mouse wheel moves one step, a double-click resets,
 and a click on the number lets you type a value.
+
+## Library
+
+Press Library to see the programs in your newest backup. Choose another backup from the menu, or drop a `.syx` file onto the
+list. Search by name or number, and double-click a program to hear it.
+
+Auditioning replaces the current sound on the synth but changes no stored program. Your own sound is kept first, with its unsaved changes:
+Put my sound back returns it. Choosing a program on the synth ends the audition, and then it cannot be put back.
+The synth's display may keep showing the old program number. FX 2 reverbs in banks from 2015 may sound wrong for now
+(see `docs/protocol.md`).
 
 ## In a DAW
 
@@ -27,8 +36,7 @@ The plugin should be the only program that talks to the synth. In Ableton Live's
 - Notes, pitch bend, aftertouch, mod wheel, foot controller, brightness and the damper pedal are passed on. Other controllers
   and program changes are not, because they could change the sound without the editor noticing.
 - For the synth's arpeggiator, sequencer and synced effects to follow the DAW's tempo, switch on Clock in the plugin, and on the
-  synth set MIDI Clock to In and Clock Port to USB. Keep Sync off for the synth in the DAW, or it gets two clocks. This is new
-  and has not been tried on a real synth yet.
+  synth set MIDI Clock to In and Clock Port to USB. Keep Sync off for the synth in the DAW, or it gets two clocks.
 - The project remembers the MIDI ports and the clock switch, not the sound.
 - Several instances in one DAW share the connection, and one of them leads the clock. No clock is sent while exporting. Do not run the standalone app at the same time.
 
