@@ -5,6 +5,8 @@
 
 namespace p6 {
 
+constexpr int kMidiChannelNrpn = 1026; // a global: 0 = all, 1-16
+
 struct ControlChange { std::uint8_t controller = 0, value = 0; };
 struct ParameterChange { int nrpn = 0, value = 0; };
 

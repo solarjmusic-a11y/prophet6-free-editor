@@ -19,6 +19,7 @@ constexpr auto kSendSpacing = 20ms;    // between parameter changes: the pace th
 constexpr auto kQuiet = 300ms;         // without changes, before a sound is read or edits count as done
 constexpr auto kPortCheck = 250ms;     // between looks whether the ports still exist: less than replugging the synth takes
 constexpr auto kReconnect = 3s;        // between attempts to reconnect
+constexpr auto kChannelCheck = 1s;     // between questions about the MIDI channel, asked only if something hints at a new one
 constexpr auto kReadRetry = 10s;       // between attempts to read the sound if the synth does not send it
 
 std::string text(const std::filesystem::path& p) {
@@ -136,7 +137,8 @@ std::optional<p6::Program> SynthTasks::sound() const {
 void SynthTasks::synthChanged(const SynthEvent& event) {
     {
         const std::lock_guard lock(mutex);
-        if (event.programChanged) sync.programChanged();
+        if (event.channelHints != 0) channelHints |= event.channelHints;
+        else if (event.programChanged) sync.programChanged();
         else sync.receive(event.change);
         ++changesSeen;
         lastChange = Clock::now();
@@ -192,6 +194,7 @@ void SynthTasks::followSynth() {
         if (!link.portsPresent()) return connectionLost();
         nextPortCheck = Clock::now() + kPortCheck;
     }
+    checkChannel();
 
     std::optional<p6::ParameterChange> change;
     if (Clock::now() >= nextSend) {
@@ -219,9 +222,27 @@ void SynthTasks::followSynth() {
 
     const std::lock_guard lock(mutex);
     nextStep = nextPortCheck;
+    if (channelHints != 0) nextStep = std::min(nextStep, nextChannelCheck);
     if (sync.needsRead()) nextStep = std::min(nextStep, std::max(quietSince(), nextRead));
     if (sync.hasNext()) nextStep = std::min(nextStep, nextSend);
     else if (!sync.settled()) nextStep = std::min(nextStep, quietSince());
+}
+
+// Someone may have changed the MIDI channel on the synth.
+void SynthTasks::checkChannel() {
+    unsigned hints = 0;
+    {
+        const std::lock_guard lock(mutex);
+        if (channelHints == 0 || Clock::now() < nextChannelCheck) return;
+        hints = channelHints;
+    }
+    const bool changed = link.channelChanged(hints);
+    nextChannelCheck = Clock::now() + kChannelCheck;
+    const std::lock_guard lock(mutex);
+    channelHints &= ~hints; // only now, as more of them arrived while we were asking
+    if (!changed) return;
+    sync.programChanged(); // we have missed what it sent there, so read the sound again
+    log.push_back("The synth's MIDI channel is now " + link.channelName() + ".");
 }
 
 // When both sides have been quiet for a moment. Call with the mutex locked.
@@ -264,10 +285,11 @@ void SynthTasks::connectionLost() {
 void SynthTasks::setConnected(bool connected) {
     live = connected ? Live::On : Live::Off;
     dumpsMissing = false;
-    nextSend = nextRead = quietAfter = Clock::now();
+    nextSend = nextRead = nextChannelCheck = quietAfter = Clock::now();
     nextPortCheck = Clock::now() + kPortCheck;
     const std::lock_guard lock(mutex);
     current.connected = connected;
+    channelHints = 0;
     sync.reset();
     if (connected) sync.requestRead();
 }
