@@ -156,10 +156,14 @@ static void liveSync() {
     }
     check(shown(45) == 160 && soon([&] { return s.device.value(45) == 160; }), "a fast move ends on the right value");
 
+    const std::vector<int> queued = {46, 47, 48, 78, 79, 80, 81};
+    for (const int nrpn : queued) tasks.edit({nrpn, 1}); // most of these are still waiting to be sent
     s.device.choose(7);
     check(soon([&] { return !tasks.sound(); }) && !tasks.edit({45, 160}), "no edits until the new sound is read");
     check(soon([&] { return name() == "Program 7"; }), "program change on the synth is followed");
-    check(s.device.value(45) == 0, "edits of the old program did not reach the new one");
+    std::this_thread::sleep_for(700ms); // long enough for a repeat
+    check(s.device.value(45) == 0 && std::all_of(queued.begin(), queued.end(), [&](int nrpn) { return s.device.value(nrpn) == 0; }),
+          "edits of the old program did not reach the new one");
 
     tasks.edit({48, 1});
     tasks.connect(s.port, s.port); // a job starts before the edit is confirmed
@@ -230,6 +234,11 @@ static void lostConnection() {
     check(soon([&] { return !tasks.state().connected; }, 5s) && !tasks.sound(), "a port that disappears is noticed");
     s.device.plugIn(s.port);
     check(soon([&] { return s.name() == "Program 9"; }, 15s) && tasks.state().connected, "and so is its return");
+    s.device.unplug();
+    std::this_thread::sleep_for(600ms);
+    s.device.plugIn(s.port);
+    check(soon([&] { return !tasks.state().connected; }, 1s) && soon([&] { return s.name() == "Program 9"; }, 10s),
+          "a short interruption is not overlooked");
     check(tasks.edit({45, 12}) && soon([&] { return s.device.value(45) == 12; }), "edits work again");
 }
 

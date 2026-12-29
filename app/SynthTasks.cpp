@@ -17,7 +17,7 @@ using namespace std::chrono_literals;
 namespace {
 constexpr auto kSendSpacing = 20ms;    // between parameter changes: the pace that worked when mapping a real synth
 constexpr auto kQuiet = 300ms;         // without changes, before a sound is read or edits count as done
-constexpr auto kPortCheck = 2s;        // how often we look whether the ports still exist, which the synth does not notice
+constexpr auto kPortCheck = 250ms;     // between looks whether the ports still exist: less than replugging the synth takes
 constexpr auto kReconnect = 3s;        // between attempts to reconnect
 constexpr auto kReadRetry = 10s;       // between attempts to read the sound if the synth does not send it
 
@@ -166,8 +166,9 @@ void SynthTasks::runJob(const std::function<void()>& work) {
 
 void SynthTasks::followSynth() {
     if (live == Live::Lost) {
-        nextStep = Clock::now() + kReconnect;
-        if (!link.portsPresent() || !link.identify()) return;
+        const bool back = link.portsPresent() && link.identify();
+        nextStep = Clock::now() + kReconnect; // counted from now, as asking takes a while
+        if (!back) return;
         say("The synth is back.");
         setConnected(true);
     }
@@ -203,8 +204,8 @@ void SynthTasks::followSynth() {
     const std::lock_guard lock(mutex);
     nextStep = nextPortCheck;
     if (sync.needsRead()) nextStep = std::min(nextStep, std::max(quietSince(), nextRead));
-    if (!sync.settled()) nextStep = std::min(nextStep, quietSince());
     if (sync.hasNext()) nextStep = std::min(nextStep, nextSend);
+    else if (!sync.settled()) nextStep = std::min(nextStep, quietSince());
 }
 
 // When both sides have been quiet for a moment. Call with the mutex locked.
@@ -237,6 +238,7 @@ void SynthTasks::readSound(int seen) {
 
 void SynthTasks::connectionLost() {
     say("The synth stopped answering. Trying to reconnect...");
+    link.close(); // the ports may come back as new ones
     setConnected(false);
     live = Live::Lost;
     nextStep = Clock::now() + kReconnect;

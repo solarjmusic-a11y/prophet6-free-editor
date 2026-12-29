@@ -44,7 +44,7 @@ A program using only CoreMIDI shows the same thing, with any MIDI library. Recon
 
 ## Live sync
 
-While nobody changes anything, the editor sends nothing to the synth. It only looks at the computer's list of ports.
+While nobody changes anything, the editor sends nothing to the synth. It only looks at the computer's list of ports, four times a second.
 
 - The sound is read after connecting, after a program change, and after a backup or mapping. It is not read after an edit.
 - An edit is four separate messages, and losing one can leave a parameter at 0. The last value is therefore sent once more
@@ -57,7 +57,7 @@ Assumptions, not all confirmed on a real synth:
 - Choosing a program sends a program change (manual, Appendix C), and the edit buffer holds the new sound within 0.3 s.
 - 20 ms between parameter changes is slow enough. Mapping a real synth worked at this pace.
 - We do not know whether the synth echoes the NRPNs it receives. Echoes are ignored.
-  If it does not, a knob turned back to a value we sent less than about 0.6 s earlier is mistaken for one, and our value is sent again.
+  If it does not, a knob turned back to a value we sent less than about 0.3 s earlier is mistaken for one, and our value is sent again.
 
 ## Unknown
 

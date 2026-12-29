@@ -341,12 +341,16 @@ static void liveSettling() {
     s.settle();
     const auto again = s.takeNext();
     CHECK(again && again->nrpn == 45 && again->value == 66 && !s.hasNext()); // the last value once more
-    s.receive({45, 33}); // a late echo
+    s.receive({45, 66}); // its echo
     CHECK(stored(*s.sound(), 45) == 66 && !s.settled());
     s.settle();
     CHECK(s.settled() && !s.hasNext()); // and never again
     s.receive({45, 33}); // much later, on the synth: not an echo any more
     CHECK(stored(*s.sound(), 45) == 33);
+
+    s.edit({48, 1}); s.takeNext(); s.edit({48, 0}); s.takeNext(); s.settle(); s.takeNext();
+    s.receive({48, 1}); // after the repeat this is the knob, although we sent the same value before
+    CHECK(stored(*s.sound(), 48) == 1);
 
     s.edit({46, 1}); s.takeNext(); s.settle(); s.takeNext();
     s.edit({46, 2}); s.takeNext(); // changed again after the repeat
@@ -362,8 +366,9 @@ static void liveSettling() {
     CHECK(stored(*s.sound(), 45) == 9 && stored(*s.sound(), 47) == 1 && s.hasNext());
 }
 
-// Both sides change things at random, messages get lost, programs change. In the
-// end both must have the same sound, and nothing may reach the wrong program.
+// Both sides change things at random and programs change. In the end both must have the
+// same sound, and nothing may reach the wrong program. Either messages get lost, or
+// there are quiet moments: an edit whose repeat is lost too is beyond repair.
 static void liveRandom() {
     ByteMap layout;
     for (const auto& p : programParameters())
@@ -375,7 +380,8 @@ static void liveRandom() {
         SimulatedSynth synth(layout);
         LiveSync s;
         s.load(synth.editBuffer);
-        bool lossy = true;
+        const bool pauses = seed % 2 == 0;
+        bool lossy = !pauses;
         const auto send = [&] {
             const auto c = s.takeNext();
             if (!c || (lossy && pick(10) == 0)) return;
@@ -384,6 +390,7 @@ static void liveRandom() {
         };
         for (int i = 0; i < 200; ++i) {
             const ParameterChange c{nrpns[pick(5)], pick(10)};
+            if (pauses && pick(4) == 0 && !s.hasNext() && !s.needsRead()) s.settle();
             switch (pick(6)) {
                 case 0: case 1: CHECK(s.edit(c) == s.sound().has_value()); break;
                 case 2: synth.turnKnob(c); s.receive(c); break;
