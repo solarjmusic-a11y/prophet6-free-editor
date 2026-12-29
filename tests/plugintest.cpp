@@ -78,7 +78,7 @@ static void notePlayer() {
     sent.clear();
     {
         NotePlayer player([&](const Message& m) { sent.push_back(m); });
-        player.play({0x90, 40, 1}, Clock::now() + 100ms);
+        player.play({0x90, 40, 1}, Clock::now() + 5s);
         std::this_thread::sleep_for(20ms);
     }
     check(sent.empty(), "nothing starts to play once the plugin is being removed");
@@ -238,6 +238,29 @@ static void clockSwitch() {
         std::this_thread::sleep_for(5ms);
     }
     check(first, "start is not missed when the host asks for several blocks at once");
+
+    {
+        std::atomic<int> starts{0}, stallOn{0};
+        ClockSender slow([&](std::uint8_t s) { // sending takes long now and then, so the clock looks late
+            if (s == ClockSource::kStart) ++starts;
+            int expected = s;
+            if (stallOn.compare_exchange_strong(expected, 0)) std::this_thread::sleep_for(60ms);
+        });
+        slow.turn(true);
+        slow.report(&instance, {125, true, 0.0});
+        check(soon([&] { return starts == 1; }, 250ms), "a slow computer: start");
+        stallOn = ClockSource::kTick;
+        soon([&] { return stallOn == 0; }, 250ms);
+        slow.report(&instance, {125, false, {}}); // both during the delay
+        slow.report(&instance, {125, true, 0.0});
+        check(soon([&] { return starts == 2; }, 250ms), "  a quick stop and start is not overlooked");
+        stallOn = ClockSource::kStop;
+        slow.turn(false);
+        soon([&] { return stallOn == 0; }, 250ms);
+        slow.turn(true);
+        slow.report(&instance, {125, true, 0.0});
+        check(soon([&] { return starts == 3; }, 250ms), "  nor a start right after switching on");
+    }
 
     bool quiet = true;
     for (int i = 0; i < 20; ++i) { // off right after a report, which must not be used later
