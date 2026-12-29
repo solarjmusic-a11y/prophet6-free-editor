@@ -34,7 +34,7 @@ class LibraryView : public visage::Frame {
 public:
     LibraryView(const visage::Font& font, std::filesystem::path backupFolder);
 
-    std::function<void(const p6::Program&)> onAudition;
+    std::function<void(const p6::Program&, std::optional<p6::Slot>)> onAudition; // the slot if it comes from this synth
     std::function<void()> onPutBack;
 
     void refresh();                               // opens the newest backup, unless another file was dropped here

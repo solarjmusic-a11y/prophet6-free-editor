@@ -2,6 +2,7 @@
 #include "Paths.h"
 #include "p6/Backup.h"
 #include "p6/ByteMapper.h"
+#include "p6/Library.h"
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
@@ -104,8 +105,8 @@ bool SynthTasks::mapParameters() {
     return start([](const State& s) { return s.connected && s.backedUp; }, [this] { mapJob(); });
 }
 
-bool SynthTasks::audition(const p6::Program& program) {
-    return start([this](const State&) { return auditionPossible(); }, [this, program] { auditionJob(program); });
+bool SynthTasks::audition(const p6::Program& program, std::optional<p6::Slot> slot) {
+    return start([this](const State&) { return auditionPossible(); }, [=, this] { auditionJob(program, slot); });
 }
 bool SynthTasks::endAudition() {
     return start([](const State& s) { return s.connected && s.auditioning; }, [this] { endAuditionJob(); });
@@ -354,8 +355,13 @@ void SynthTasks::backUpJob() {
     current.backedUp = true;
 }
 
-void SynthTasks::auditionJob(const p6::Program& program) {
+void SynthTasks::auditionJob(const p6::Program& program, std::optional<p6::Slot> slot) {
     if (!state().auditioning && !keepSound()) return;
+    if (slot) {
+        const auto stored = link.requestProgram(*slot); // this also selects it
+        if (stored == program) return;
+        if (stored) say("Program " + p6::slotText(*slot) + " on the synth has changed since this backup. You hear the one from the backup.");
+    }
     link.sendEditBuffer(program);
 }
 

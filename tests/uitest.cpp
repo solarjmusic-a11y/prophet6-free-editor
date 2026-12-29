@@ -290,14 +290,15 @@ int main() {
         view.setBounds(0, 0, 740, 350);
         std::vector<std::string> played;
         int putBack = 0;
-        view.onAudition = [&](const p6::Program& p) { played.push_back(p.name()); };
+        std::optional<p6::Slot> slot;
+        view.onAudition = [&](const p6::Program& p, std::optional<p6::Slot> from) { played.push_back(p.name()); slot = from; };
         view.onPutBack = [&] { ++putBack; };
         check(view.status().find("No backup yet") == 0, "without backups the library says what to do");
 
         write(folder / "old.syx", 5, "Old", 2);
         write(folder / "new.syx", 1000, "New", 1);
         view.refresh();
-        check(view.status() == "1000 of 1000 programs", "the newest backup is opened");
+        check(view.status().find("1000 of 1000 programs") == 0, "the newest backup is opened");
         auto& list = view.programs();
         check(list.scrollableHeight() == 250 * 22, "all of it can be scrolled to");
         const float row = 22, column = (740 - 20) / 4.0f; // four columns fit
@@ -307,7 +308,7 @@ int main() {
         check(played.empty(), "nothing can be auditioned without a synth");
         view.allow(true, false);
         list.processMouseDown(at(column * 1.5f, row * 2.5f, 2));
-        check(played == std::vector<std::string>{"New 9"}, "a double-click auditions");
+        check(played == std::vector<std::string>{"New 9"} && slot == p6::Slot({0, 9}), "a double-click auditions");
         list.processMouseDown(at(column * 2.5f, row * 2.5f, 2));
         check(played.size() == 1 && list.selected()->program.name() == "New 10", "but not the neighbour of the first click");
 
@@ -321,7 +322,7 @@ int main() {
 
         view.search().setText("new 99");
         view.search().onTextChange().callback();
-        check(view.status() == "19 of 1000 programs" && list.selected() && list.selected()->program.name() == "New 996", "search keeps a selection it finds");
+        check(view.status().find("19 of 1000 programs") == 0 && list.selected() && list.selected()->program.name() == "New 996", "search keeps a selection it finds");
         list.processMouseDown(at(5, 5));
         check(list.selected()->program.name() == "New 99", "clicks go to what was found");
         list.processMouseDown(at(5, row * 5));
@@ -336,20 +337,22 @@ int main() {
         view.search().onTextChange().callback();
         check(!list.selected(), "a selection that is not found is gone");
         view.search().escapePressed();
-        check(view.status() == "1000 of 1000 programs", "Escape clears the search");
+        check(view.status().find("1000 of 1000 programs") == 0, "Escape clears the search");
 
         const auto dropped = folder / "elsewhere" / pathFrom("b\xC3\xA4nk.syx");
         write(dropped, 3, "Dropped", 0);
         view.dropFiles({pathText(dropped)});
-        check(view.status() == "3 of 3 programs", "a dropped file is opened, whatever its name");
+        check(view.status().find("3 of 3 programs") == 0, "a dropped file is opened, whatever its name");
         write(folder / "newer.syx", 7, "Newer", 0);
         view.refresh();
-        check(view.status() == "3 of 3 programs", "and stays when there is a new backup");
+        check(view.status().find("3 of 3 programs") == 0, "and stays when there is a new backup");
         { std::ofstream(folder / "elsewhere" / "text.syx") << "not a bank"; }
         view.dropFiles({pathText(folder / "elsewhere" / "text.syx")});
         check(view.status().find("No Prophet-6 programs") == 0, "a file without programs is refused");
         list.processMouseDown(at(5, 5));
         check(list.selected() && list.selected()->program.name() == "Dropped 0", "and the old list stays");
+        list.processMouseDown(at(5, 5, 2));
+        check(played.back() == "Dropped 0" && !slot, "the program numbers of a dropped file are not used");
         fs::remove_all(folder);
         check(putBack == 0, "nothing was put back by itself");
     }

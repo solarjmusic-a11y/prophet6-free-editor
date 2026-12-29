@@ -30,7 +30,8 @@ public:
 
     // Plays a program without storing it: it replaces the current sound, which is kept first.
     // Stored programs are not touched. False also while there is no current sound to keep.
-    bool audition(const p6::Program& program);
+    // If the synth still holds it in the given slot, the synth selects that, so its display follows.
+    bool audition(const p6::Program& program, std::optional<p6::Slot> slot = {});
     bool endAudition(); // puts the sound from before the first audition back
 
     void cancel() { cancelled = true; }
@@ -71,7 +72,7 @@ private:
     void connectJob(const std::string& input, const std::string& output);
     void backUpJob();
     void mapJob();
-    void auditionJob(const p6::Program& program);
+    void auditionJob(const p6::Program& program, std::optional<p6::Slot> slot);
     bool keepSound();
     void endAuditionJob();
     void forgetAudition();

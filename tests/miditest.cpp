@@ -328,6 +328,12 @@ static void audition() {
     check(tasks.audition(third), "another one");
     wait(tasks);
     check(soon([&] { return playing() == third; }), "plays too");
+    check(tasks.audition(stored[312], p6::Slot{3, 12}), "one that is stored on the synth");
+    wait(tasks);
+    { const std::lock_guard lock(s.device.mutex); check(s.device.synth.selected == p6::Slot({3, 12}) && s.device.synth.editBuffer == stored[312], "is selected there"); }
+    check(tasks.audition(other, p6::Slot{3, 13}), "one that has changed there since");
+    wait(tasks);
+    check(soon([&] { return playing() == other; }), "plays as in the backup");
     check(tasks.endAudition(), "back");
     wait(tasks);
     check(mine && playing() == *mine && !tasks.state().auditioning, "the first sound is back, with every unsaved change");

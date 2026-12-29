@@ -19,6 +19,7 @@ public:
 
     int channel = 0; // 0-15, or 127 for all
     Program editBuffer;
+    Slot selected; // by a program request
     Bytes globals; // parameter changes are ignored unless Param Rcv is NR, as it is at the start
     Program& stored(Slot slot);
 

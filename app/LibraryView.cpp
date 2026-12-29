@@ -73,7 +73,7 @@ void ProgramList::mouseDown(const visage::MouseEvent& e) {
 }
 
 LibraryView::LibraryView(const visage::Font& f, std::filesystem::path backupFolder)
-    : font(f), folder(std::move(backupFolder)), fileButton("", f), auditionButton("Audition", f), putBackButton("Put my sound back", f), list(f) {
+    : font(f), folder(std::move(backupFolder)), fileButton("", f), auditionButton("Try", f), putBackButton("Back to my sound", f), list(f) {
     for (auto* b : {&fileButton, &auditionButton, &putBackButton}) addChild(b);
     searchField.setFont(font);
     searchField.setDefaultText("Search by name or number");
@@ -142,6 +142,7 @@ void LibraryView::filter() {
         if (p6::matches(entry, text)) found.push_back(&entry);
     statusText = std::to_string(found.size()) + " of " + std::to_string(library.entries.size()) + " programs";
     if (library.damaged > 0) statusText += ", " + std::to_string(library.damaged) + " damaged and left out";
+    statusText += ". Double-click one to try it. Nothing is stored on the synth.";
     list.show(std::move(found));
     redraw();
 }
@@ -164,7 +165,9 @@ void LibraryView::dropFiles(const std::vector<std::string>& paths) {
 }
 
 void LibraryView::audition() {
-    if (canAudition && list.selected() && onAudition) onAudition(list.selected()->program);
+    if (!canAudition || !list.selected() || !onAudition) return;
+    const bool ofThisSynth = current.parent_path() == folder; // the numbers in other files mean nothing here
+    onAudition(list.selected()->program, ofThisSynth ? list.selected()->slot : std::nullopt);
 }
 
 void LibraryView::allow(bool audition, bool putBack) {

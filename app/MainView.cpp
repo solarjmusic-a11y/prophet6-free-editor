@@ -80,7 +80,7 @@ MainView::MainView(SynthTasks& t, bool host)
         viewButton.setText(showLibrary ? "Controls" : "Library");
         if (showLibrary) library.refresh();
     };
-    library.onAudition = [this](const p6::Program& program) { tasks.audition(program); };
+    library.onAudition = [this](const p6::Program& program, std::optional<p6::Slot> slot) { tasks.audition(program, slot); };
     library.onPutBack = [this] { tasks.endAudition(); };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
