@@ -52,7 +52,7 @@ static void liveSync() {
     const auto changed = std::count_if(queued.begin(), queued.end(), [&](int nrpn) { return s.device.value(nrpn) != 0; });
     std::this_thread::sleep_for(700ms); // long enough for a repeat
     const auto later = std::count_if(queued.begin(), queued.end(), [&](int nrpn) { return s.device.value(nrpn) != 0; });
-    check(later == changed && changed < 4 && std::all_of(queued.begin(), queued.end(), [&](int nrpn) { return shown(nrpn) == s.device.value(nrpn); }),
+    check(s.device.value(45) == 0 && later == changed && changed < 4 && std::all_of(queued.begin(), queued.end(), [&](int nrpn) { return shown(nrpn) == s.device.value(nrpn); }),
           "edits of the old program did not reach the new one");
 
     tasks.edit({48, 1});

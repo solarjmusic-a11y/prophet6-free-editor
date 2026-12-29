@@ -240,9 +240,10 @@ static void clockSwitch() {
     check(first, "start is not missed when the host asks for several blocks at once");
 
     {
-        std::atomic<int> starts{0}, stallOn{0};
+        std::atomic<int> starts{0}, ticks{0}, stallOn{0};
         ClockSender slow([&](std::uint8_t s) { // sending takes long now and then, so the clock looks late
             if (s == ClockSource::kStart) ++starts;
+            if (s == ClockSource::kTick) ++ticks;
             int expected = s;
             if (stallOn.compare_exchange_strong(expected, 0)) std::this_thread::sleep_for(60ms);
         });
@@ -260,6 +261,14 @@ static void clockSwitch() {
         slow.turn(true);
         slow.report(&instance, {125, true, 0.0});
         check(soon([&] { return starts == 3; }, 250ms), "  nor a start right after switching on");
+        stallOn = ClockSource::kTick;
+        soon([&] { return stallOn == 0; }, 250ms);
+        slow.turn(false); // both during the delay
+        slow.turn(true);
+        std::this_thread::sleep_for(100ms);
+        const int before = ticks;
+        std::this_thread::sleep_for(200ms);
+        check(ticks == before, "  nor a quick switch off and on");
     }
 
     bool quiet = true;

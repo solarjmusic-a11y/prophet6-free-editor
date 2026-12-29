@@ -27,9 +27,11 @@ void ClockSender::turn(bool newOn) {
             while (!tryLock()) std::this_thread::yield();
             leader = nullptr;
             latest = {};
-            fresh = false;
+            latestAt = {};
+            fresh = begins = false;
             unlock();
         }
+        if (!newOn && on) ++timesOff;
         on = newOn;
     }
     changed.notify_one();
@@ -62,10 +64,12 @@ void ClockSender::run() {
     const Urgent urgent;
     ClockSource source;
     bool running = false; // the source has something to follow
+    unsigned seenOff = 0;
     const auto sendAll = [this](const std::vector<std::uint8_t>& messages) { for (const auto m : messages) send(m); };
     std::unique_lock lock(mutex);
     for (;;) {
-        while (quit || !on) {
+        while (quit || !on || seenOff != timesOff) {
+            seenOff = timesOff;
             lock.unlock();
             sendAll(source.finish());
             running = false;
@@ -98,6 +102,6 @@ void ClockSender::run() {
         if (const auto tick = source.next()) until = std::min(until, *tick);
 
         lock.lock();
-        changed.wait_until(lock, until, [this] { return quit || !on; });
+        changed.wait_until(lock, until, [&] { return quit || !on || seenOff != timesOff; });
     }
 }
