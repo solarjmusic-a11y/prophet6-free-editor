@@ -40,6 +40,7 @@ private:
     std::condition_variable changed;
     std::atomic<bool> on{false};
     bool quit = false;
+    unsigned timesOff = 0; // so that a quick switch off and on is not overlooked
 
     std::thread sender; // last, so it starts when everything else exists
 };
