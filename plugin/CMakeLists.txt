@@ -41,4 +41,4 @@ make_clapfirst_plugins(
 add_executable(p6plugintest ../tests/plugintest.cpp)
 target_link_libraries(p6plugintest PRIVATE p6plugin)
 add_test(NAME p6plugintest COMMAND p6plugintest)
-set_tests_properties(p6plugintest PROPERTIES TIMEOUT 60)
+set_tests_properties(p6plugintest PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE) # it measures time
