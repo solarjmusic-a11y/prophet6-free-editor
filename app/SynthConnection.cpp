@@ -175,6 +175,13 @@ std::optional<p6::Program> SynthConnection::requestProgram(p6::Slot slot) {
     return std::nullopt;
 }
 
+void SynthConnection::selectProgram(p6::Slot slot) {
+    if (!slot.valid()) return;
+    const int ch = channel;
+    send({static_cast<std::uint8_t>(0xB0 | ch), p6::kBankSelect, static_cast<std::uint8_t>(slot.bank)});
+    send({static_cast<std::uint8_t>(0xC0 | ch), static_cast<std::uint8_t>(slot.program)});
+}
+
 void SynthConnection::sendEditBuffer(const p6::Program& program) {
     send(p6::makeEditBufferDump(program));
     std::this_thread::sleep_for(kDumpSettle);

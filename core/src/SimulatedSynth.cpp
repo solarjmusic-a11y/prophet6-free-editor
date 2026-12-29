@@ -26,10 +26,7 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
             reply = {0xF0, 0x7E, static_cast<std::uint8_t>(channel), 0x06, 0x02, kDsiId, kProphet6Id, 0x01, 0x00, 0x00, 1, 6, 7, 0xF7};
             break;
         case MessageType::ProgramRequest: // also selects the program, as seen on a Prophet-6 Module
-            if (sendsDumps) {
-                editBuffer = stored(m.slot);
-                selected = m.slot;
-            }
+            if (sendsDumps) editBuffer = stored(m.slot);
             reply = makeProgramDump(m.slot, stored(m.slot));
             break;
         case MessageType::EditBufferRequest: reply = makeEditBufferDump(editBuffer); break;
@@ -38,7 +35,10 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
             reply.insert(reply.end(), globals.begin(), globals.end());
             reply.push_back(0xF7);
             break;
-        case MessageType::EditBufferDump: editBuffer = m.program; break;
+        case MessageType::EditBufferDump:
+            editBuffer = m.program;
+            ++soundsReceived;
+            break;
         case MessageType::ProgramDump:
             // ASSUMED: writes to the permanent factory banks (5-9) are silently ignored.
             if (m.slot.isUser()) stored(m.slot) = m.program;
@@ -51,7 +51,17 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
     return {reply};
 }
 
+void SimulatedSynth::programChange(int program) {
+    if (!followsProgramChanges) return;
+    selected = {bank, program};
+    editBuffer = stored(selected);
+}
+
 void SimulatedSynth::receive(ControlChange cc) {
+    if (cc.controller == kBankSelect) {
+        if (cc.value < kNumBanks) bank = cc.value;
+        return;
+    }
     if (globals.at(kGlobalParamReceive) != kParamReceiveNrpn) return;
     if (const auto change = decoder.process(cc)) apply(*change);
 }

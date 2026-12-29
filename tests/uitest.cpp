@@ -353,6 +353,10 @@ int main() {
         check(list.selected() && list.selected()->program.name() == "Dropped 0", "and the old list stays");
         list.processMouseDown(at(5, 5, 2));
         check(played.back() == "Dropped 0" && !slot, "the program numbers of a dropped file are not used");
+        view.dropFiles({pathText(folder / "old.syx")});
+        list.processMouseDown(at(5, 5));
+        list.processMouseDown(at(5, 5, 2));
+        check(played.back() == "Old 0" && slot == p6::Slot({0, 0}), "those of an older backup are");
         fs::remove_all(folder);
         check(putBack == 0, "nothing was put back by itself");
     }

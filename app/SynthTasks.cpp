@@ -357,12 +357,24 @@ void SynthTasks::backUpJob() {
 
 void SynthTasks::auditionJob(const p6::Program& program, std::optional<p6::Slot> slot) {
     if (!state().auditioning && !keepSound()) return;
-    if (slot) {
-        const auto stored = link.requestProgram(*slot); // this also selects it
-        if (stored == program) return;
-        if (stored) say("Program " + p6::slotText(*slot) + " on the synth has changed since this backup. You hear the one from the backup.");
-    }
+    if (slot && selectStored(*slot, program)) return;
     link.sendEditBuffer(program);
+}
+
+// True if the synth has switched to this program. Otherwise says why not.
+bool SynthTasks::selectStored(p6::Slot slot, const p6::Program& program) {
+    const auto before = link.requestEditBuffer();
+    link.selectProgram(slot);
+    std::optional<p6::Program> now;
+    for (const auto wait : {150ms, 350ms}) { // the synth needs a moment to load it
+        std::this_thread::sleep_for(wait);
+        now = link.requestEditBuffer();
+        if (now == program) return true;
+    }
+    const auto number = p6::slotText(slot);
+    say(now == before ? "The synth did not switch to program " + number + ". You hear its sound, but the display keeps the old number."
+                      : "Program " + number + " on the synth has changed since this backup. You hear the one from the backup.");
+    return false;
 }
 
 // Reads the sound from the synth, because our copy lacks what the synth does not

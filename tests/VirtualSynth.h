@@ -34,6 +34,7 @@ struct VirtualSynth {
         if (loseValue && m.size() == 3 && m[1] == 38) { loseValue = false; return; }
         if (!m.empty() && m[0] < 0xF0) played.push_back(m);
         if (m.size() == 3 && (m[0] & 0xF0) == 0xB0 && (synth.channel > 15 || (m[0] & 0x0F) == synth.channel)) synth.receive({m[1], m[2]});
+        else if (m.size() == 2 && (m[0] & 0xF0) == 0xC0) { if (synth.channel > 15 || (m[0] & 0x0F) == synth.channel) synth.programChange(m[1]); }
         else for (const auto& r : synth.receiveSysEx(m)) deliver(r);
     }
     // With holdNext set, one reply is kept back and sent just before the following one.

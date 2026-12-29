@@ -58,6 +58,7 @@ public:
     std::optional<p6::Program> requestEditBuffer() override;
     std::optional<p6::Program> requestProgram(p6::Slot slot) override;
     void sendEditBuffer(const p6::Program& program) override;
+    void selectProgram(p6::Slot slot); // like choosing it on the synth; does not wait
 
 private:
     using Filter = std::function<bool(const p6::Message&)>;
