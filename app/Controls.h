@@ -15,6 +15,7 @@ public:
     std::function<bool(p6::ParameterChange)> onEdit; // false: not possible now, keep the old value
 
     virtual void show(std::optional<int> newValue); // empty: no sound, so nothing to change
+    void showFrom(const std::optional<p6::Program>& sound); // this parameter's value in it
     std::optional<int> shown() const { return value; }
 
 protected:
