@@ -17,6 +17,7 @@ public:
     virtual void show(std::optional<int> newValue); // empty: no sound, so nothing to change
     void showFrom(const std::optional<p6::Program>& sound); // this parameter's value in it
     std::optional<int> shown() const { return value; }
+    int nrpn() const { return parameter.nrpn; }
 
 protected:
     bool change(int newValue);
