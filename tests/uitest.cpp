@@ -371,8 +371,12 @@ int main() {
         check(amp && fitsWithoutOverlap(panel, *amp, amp->children()), "AmpSection controls fit and do not overlap");
         panel.setBounds(0, 0, 740, 351);
 
-        const auto testSection = [&](Section* section, const std::vector<std::pair<int, int>>& values, const char* name) {
+        const auto testSection = [&](Section* section, const std::vector<std::pair<int, int>>& values,
+                                     std::optional<EnvelopeView::Shape> expectedEnv, const char* name) {
             edits.clear();
+            EnvelopeView* envView = nullptr;
+            for (auto* child : section->children())
+                if (auto* e = dynamic_cast<EnvelopeView*>(child)) envView = e;
             bool allFound = true, noneShown = true;
             for (const auto& [nrpn, _] : values) {
                 auto* c = section ? section->control(nrpn) : nullptr;
@@ -381,7 +385,8 @@ int main() {
                 useControl(c, window);
             }
             check(allFound, (std::string(name) + " has all controls").c_str());
-            check(noneShown && edits.empty() && !menuIn(window), (std::string(name) + ": no sound means nothing can be edited").c_str());
+            check(noneShown && edits.empty() && !menuIn(window) && (!expectedEnv || (envView && !envView->shown())),
+                  (std::string(name) + ": no sound means nothing can be edited").c_str());
 
             p6::Program program;
             for (const auto& [nrpn, val] : values)
@@ -390,7 +395,8 @@ int main() {
             bool allMatch = true;
             for (const auto& [nrpn, val] : values)
                 if (!section || !section->control(nrpn) || section->control(nrpn)->shown() != val) allMatch = false;
-            check(edits.empty() && allMatch, (std::string(name) + ": showing a sound displays values and sends nothing").c_str());
+            check(edits.empty() && allMatch && (!expectedEnv || (envView && envView->shown() == expectedEnv)),
+                  (std::string(name) + ": showing a sound displays values and sends nothing").c_str());
 
             bool allEdited = true;
             for (const auto& [nrpn, val] : values) {
@@ -405,16 +411,17 @@ int main() {
             }
             check(allEdited, (std::string(name) + ": each control sends the right NRPN and value").c_str());
             panel.show(std::nullopt);
+            if (expectedEnv) check(envView && !envView->shown(), (std::string(name) + ": envelope clears without a sound").c_str());
         };
 
         testSection(filter,
                     {{45, 120}, {46, 90}, {47, 1}, {48, 1}, {77, 180},
                      {49, 60},  {50, 40}, {51, 2}, {52, 0}, {82, 50},
                      {78, 30},  {79, 45}, {80, 100}, {81, 55}},
-                    "FilterSection");
+                    EnvelopeView::Shape{30, 45, 100, 55}, "FilterSection");
         testSection(amp,
                     {{62, 110}, {63, 40}, {66, 95}, {67, 15}, {68, 35}, {69, 85}, {70, 50}, {71, 1}},
-                    "AmpSection");
+                    EnvelopeView::Shape{15, 35, 85, 50}, "AmpSection");
 
         // Tab switching hides the old section, shows the new one, and keeps the sound in sync.
         edits.clear();
