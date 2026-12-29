@@ -73,9 +73,16 @@ void SynthTasks::say(const std::string& line) {
     log.push_back(line);
 }
 
-std::vector<std::string> SynthTasks::takeLog() {
+std::vector<std::string> SynthTasks::logSince(std::size_t& seen) const {
     const std::lock_guard lock(mutex);
-    return std::exchange(log, {});
+    const auto from = log.begin() + static_cast<std::ptrdiff_t>(std::min(seen, log.size()));
+    seen = log.size();
+    return {from, log.end()};
+}
+
+std::pair<std::string, std::string> SynthTasks::ports() const {
+    const std::lock_guard lock(mutex);
+    return chosenPorts;
 }
 
 bool SynthTasks::connect(const std::string& input, const std::string& output) {
@@ -267,6 +274,7 @@ void SynthTasks::connectJob(const std::string& input, const std::string& output)
     {
         const std::lock_guard lock(mutex);
         current.backedUp = false;
+        chosenPorts = {input, output};
     }
     if (const auto error = link.open(input, output); !error.empty()) return say(error);
     auto id = link.identify();

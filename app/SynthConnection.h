@@ -41,6 +41,10 @@ public:
     std::optional<p6::Message> identify();
     std::optional<p6::Bytes> requestGlobals();
 
+    // Sends a note or playing controller on the synth's channel. For any thread. Does
+    // nothing until the synth has been identified.
+    void play(const std::array<std::uint8_t, 3>& message);
+
     void sendParameter(p6::ParameterChange change);         // does not wait
     void setParameter(p6::ParameterChange change) override; // waits until it has taken effect
     std::optional<p6::Program> requestEditBuffer() override;
@@ -57,9 +61,11 @@ private:
     void received(const libremidi::message& message);
 
     std::unique_ptr<libremidi::midi_in> in;
-    std::unique_ptr<libremidi::midi_out> out;
+    std::unique_ptr<libremidi::midi_out> out; // changed and used only with outMutex locked
+    std::mutex outMutex;
     std::string inputName, outputName;
-    int channel = 0;        // 0-15, for sending
+    std::atomic<int> channel{0};     // 0-15, for sending
+    std::atomic<bool> known{false};  // the synth has been identified on these ports
     std::atomic<int> listenTo{0}; // 0-15, or -1 for all channels
     bool needsSync = false; // the last request got no answer, so a late one may still come
     int reopened = 0;

@@ -2,6 +2,7 @@
 #include "p6/Parameters.h"
 #include <algorithm>
 #include <embedded/fonts.h>
+#include <tuple>
 
 namespace {
 constexpr float kLabelWidth = 90, kRow = 30, kGap = 10;
@@ -36,6 +37,11 @@ void ProgressBar::set(double newValue) {
     redraw();
 }
 
+void sayFirstSteps(SynthTasks& tasks) {
+    tasks.say("On the synth, open Globals and set MIDI SysEx to USB, MIDI Out to USB, and Param Xmit and Param Rcv to NR.");
+    tasks.say("Then choose the Prophet-6 ports and press Connect.");
+}
+
 MainView::MainView(SynthTasks& t)
     : tasks(t), font(14, visage::fonts::Lato_Regular_ttf), inputButton("", font), outputButton("", font),
       connectButton("Connect", font), backUpButton("Back up", font), mapButton("Map parameters", font),
@@ -66,8 +72,7 @@ MainView::MainView(SynthTasks& t)
     };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
-    tasks.say("On the synth, open Globals and set MIDI SysEx to USB, MIDI Out to USB, and Param Xmit and Param Rcv to NR.");
-    tasks.say("Then choose the Prophet-6 ports and press Connect.");
+    std::tie(input, output) = tasks.ports(); // after the window was closed and opened again
     timer.onTimerCallback() = [this] { update(); };
     timer.startTimer(kUpdateMs);
     update();
@@ -94,7 +99,7 @@ void MainView::update() {
     progressBar.set(s.progress);
     showSound(s);
 
-    const auto lines = tasks.takeLog();
+    const auto lines = tasks.logSince(logSeen);
     for (const auto& line : lines) logText += line + "\n";
     if (!lines.empty()) logView.setText(logText);
 
