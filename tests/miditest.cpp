@@ -166,6 +166,7 @@ static void liveSync() {
     check(soon([&] { return shown(47) == 1; }) && shown(45) == 33 && shown(46) == 44, "  so do knobs on the synth");
     std::this_thread::sleep_for(5s); // until the next failed read
     s.device.turnKnob({45, 20});
+    check(soon([&] { return shown(45) == 20; }), "  a knob turned later on the synth is followed");
     tasks.edit({45, 33});
     check(soon([&] { return s.device.value(45) == 33; }), "  the last change wins");
     setDumps(true);
