@@ -81,6 +81,13 @@ std::vector<std::string> SynthTasks::logSince(std::size_t& seen) const {
     return {from, log.end()};
 }
 
+void SynthTasks::setClock(bool on) {
+    if (clockSender.isOn() == on) return;
+    clockSender.turn(on);
+    say(on ? "MIDI clock is on. On the synth, open Globals and set MIDI Clock to In and Clock Port to USB."
+           : "MIDI clock is off. The synth's arpeggiator does not run without it while MIDI Clock is set to In.");
+}
+
 std::pair<std::string, std::string> SynthTasks::ports() const {
     const std::lock_guard lock(mutex);
     return chosenPorts;

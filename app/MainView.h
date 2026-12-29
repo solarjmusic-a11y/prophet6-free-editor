@@ -18,7 +18,7 @@ void sayFirstSteps(SynthTasks& tasks); // once, before the first window opens
 // being called from the worker thread.
 class MainView : public visage::Frame {
 public:
-    explicit MainView(SynthTasks& tasks);
+    explicit MainView(SynthTasks& tasks, bool inHost = false); // only a host has a tempo to send
 
     // Returns true if the window may close now. Otherwise the job in progress is
     // cancelled and whenIdle runs once the original sound is back.
@@ -34,12 +34,13 @@ private:
     void choosePort(visage::UiButton& button, const std::vector<std::string>& ports, std::string& chosen);
 
     SynthTasks& tasks;
+    const bool inHost;
     visage::Font font;
-    visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton;
+    visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton, clockButton;
     ProgressBar progressBar;
     SoundPanel panel;
     visage::TextEditor logView;
-    std::string logText, soundText;
+    std::string logText, soundText, clockText;
     std::size_t logSeen = 0;
     std::optional<p6::Program> sound;
     PortNames ports;

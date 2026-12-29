@@ -1,4 +1,5 @@
 #pragma once
+#include "ClockSender.h"
 #include "SynthConnection.h"
 #include "p6/LiveSync.h"
 #include <atomic>
@@ -34,6 +35,10 @@ public:
 
     // Notes and playing controllers, passed on at once from any thread, even while a job runs.
     void play(const std::array<std::uint8_t, 3>& message) { link.play(message); }
+
+    // MIDI clock from the host's tempo. Off at first.
+    void setClock(bool on);
+    ClockSender& clock() { return clockSender; }
 
     State state() const;
     std::pair<std::string, std::string> ports() const; // input and output of the last connect()
@@ -80,6 +85,7 @@ private:
     bool dumpsMissing = false; // the synth answers, but does not send its sound
     Clock::time_point nextStep, nextSend, nextRead, nextPortCheck, nextChannelCheck, quietAfter;
     SynthConnection link;
+    ClockSender clockSender{[this](std::uint8_t status) { link.play({status, 0, 0}); }};
 
     std::thread worker; // last, so it starts when everything else exists
 };

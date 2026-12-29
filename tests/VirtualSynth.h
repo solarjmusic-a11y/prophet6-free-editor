@@ -14,6 +14,7 @@ struct VirtualSynth {
     void plugIn(const std::string& name) {
         libremidi::input_configuration config;
         config.ignore_sysex = false;
+        config.ignore_timing = false;
         config.on_message = [this](const libremidi::message& m) { receive(p6::Bytes(m.bytes.begin(), m.bytes.end())); };
         in = std::make_unique<libremidi::midi_in>(config);
         out = std::make_unique<libremidi::midi_out>();
@@ -27,6 +28,7 @@ struct VirtualSynth {
     ~VirtualSynth() { in.reset(); }
     void receive(const p6::Bytes& m) {
         const std::lock_guard lock(mutex);
+        if (m.size() == 1 && m[0] >= 0xF8) { clock.push_back(m[0]); return; }
         ++received;
         if (off) return;
         if (loseValue && m.size() == 3 && m[1] == 38) { loseValue = false; return; }
@@ -74,6 +76,7 @@ struct VirtualSynth {
     std::atomic<bool> loseValue{false}; // loses the last message of the next parameter change
     std::atomic<int> received{0};
     p6::Bytes held;
+    std::vector<std::uint8_t> clock; // every tick, start and stop received
     std::vector<p6::Bytes> played; // every channel message received
     p6::SimulatedSynth synth; // touched by the MIDI thread only while a request is running
     bool ok = false;

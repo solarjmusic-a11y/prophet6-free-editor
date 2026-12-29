@@ -1,0 +1,97 @@
+#include "ClockSender.h"
+#include "Urgent.h"
+
+using namespace std::chrono_literals;
+
+namespace {
+constexpr auto kLook = 2ms;      // how often to look for reports, and so the longest delay of a start
+constexpr auto kTakeOver = 300ms; // without a report from the leader; longer than any usual audio block
+constexpr auto kGone = 600ms;     // without any report: the host has stopped calling us
+} // namespace
+
+ClockSender::ClockSender(std::function<void(std::uint8_t)> s) : send(std::move(s)), sender([this] { run(); }) {}
+
+ClockSender::~ClockSender() {
+    {
+        const std::lock_guard lock(mutex);
+        quit = true;
+    }
+    changed.notify_one();
+    sender.join();
+}
+
+void ClockSender::turn(bool newOn) {
+    {
+        const std::lock_guard lock(mutex);
+        on = newOn;
+    }
+    changed.notify_one();
+}
+
+void ClockSender::report(const void* instance, const HostTempo& host) {
+    if (!on || !tryLock()) return;
+    const auto now = Clock::now();
+    if (leader == nullptr || leader == instance || now - latestAt > kTakeOver) {
+        leader = instance;
+        // Hosts may ask for several blocks at once. The one with which playing begins must not be missed.
+        if (!(fresh && begins && host.playing)) {
+            begins = host.playing && (!latest.playing || now - latestAt > kGone);
+            latest = host;
+            latestAt = now;
+            fresh = true;
+        }
+    }
+    unlock();
+}
+
+void ClockSender::leave(const void* instance) {
+    if (!tryLock()) return; // then the others take over a little later
+    if (leader == instance) leader = nullptr;
+    unlock();
+}
+
+void ClockSender::run() {
+    const Urgent urgent;
+    ClockSource source;
+    bool running = false; // the source has something to follow
+    const auto sendAll = [this](const std::vector<std::uint8_t>& messages) { for (const auto m : messages) send(m); };
+    std::unique_lock lock(mutex);
+    for (;;) {
+        while (quit || !on) {
+            lock.unlock();
+            sendAll(source.finish());
+            while (!tryLock()) std::this_thread::yield();
+            leader = nullptr; // nothing from before counts when it is switched on again
+            latest = {};
+            fresh = false;
+            unlock();
+            running = false;
+            lock.lock();
+            if (quit) return;
+            changed.wait(lock, [this] { return quit || on; });
+        }
+        lock.unlock();
+
+        std::optional<HostTempo> report;
+        Clock::time_point at;
+        while (!tryLock()) std::this_thread::yield();
+        if (std::exchange(fresh, false)) report = latest;
+        at = latestAt;
+        unlock();
+
+        const auto now = Clock::now();
+        if (report && now - at < kGone) {
+            source.follow(*report, at);
+            running = true;
+        } else if (running && now - at > kGone) {
+            sendAll(source.finish());
+            running = false;
+        }
+        sendAll(source.due(now));
+        auto until = now + kLook;
+        if (const auto tick = source.next()) until = std::min(until, *tick);
+
+        lock.lock();
+        changed.wait_until(lock, until, [this] { return quit || !on; });
+    }
+}

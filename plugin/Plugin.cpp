@@ -2,6 +2,7 @@
 #include "MainView.h"
 #include "NotePlayer.h"
 #include <algorithm>
+#include <atomic>
 #include <clap/helpers/host-proxy.hh>
 #include <clap/helpers/host-proxy.hxx>
 #include <clap/helpers/plugin.hh>
@@ -16,6 +17,7 @@ namespace {
 using Base = clap::helpers::Plugin<clap::helpers::MisbehaviourHandler::Ignore, clap::helpers::CheckingLevel::Minimal>;
 
 constexpr const char* kStateHeader = "Prophet-6 Editor 1";
+constexpr const char *kClockOn = "clock on", *kClockOff = "clock off";
 constexpr int kWidth = 760, kHeight = 700;
 
 const char* const features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
@@ -41,7 +43,7 @@ std::shared_ptr<SynthTasks> sharedTasks() {
 }
 
 struct Editor {
-    explicit Editor(SynthTasks& tasks) : view(tasks) {
+    explicit Editor(SynthTasks& tasks) : view(tasks, true) {
         window.setWindowDimensions(kWidth, kHeight);
         window.addChild(view);
         window.onResize() += [this] { view.setBounds(0, 0, window.width(), window.height()); };
@@ -55,6 +57,7 @@ struct Editor {
 class Plugin : public Base {
 public:
     explicit Plugin(const clap_host* host) : Base(&descriptor, host) {}
+    ~Plugin() override { tasks->clock().leave(this); }
 
 private:
     using Clock = NotePlayer::Clock;
@@ -63,8 +66,14 @@ private:
         sampleRate = rate;
         return true;
     }
-    void deactivate() noexcept override { notes.releaseNow(); }
-    void stopProcessing() noexcept override { notes.release(Clock::now()); }
+    void deactivate() noexcept override {
+        notes.releaseNow();
+        tasks->clock().leave(this);
+    }
+    void stopProcessing() noexcept override {
+        notes.release(Clock::now());
+        tasks->clock().leave(this);
+    }
     void reset() noexcept override { notes.release(Clock::now()); }
 
     clap_process_status process(const clap_process* p) noexcept override {
@@ -76,10 +85,29 @@ private:
             }
             output.constant_mask = ~std::uint64_t{0};
         }
+        if (!offline) tasks->clock().report(this, tempoOf(p->transport));
         const auto now = Clock::now();
         const auto* events = p->in_events;
         for (std::uint32_t i = 0, count = events->size(events); i < count; ++i) handle(*events->get(events, i), now);
         return CLAP_PROCESS_CONTINUE;
+    }
+
+    static HostTempo tempoOf(const clap_event_transport* t) {
+        HostTempo host;
+        if (t == nullptr) return host;
+        if (t->flags & CLAP_TRANSPORT_HAS_TEMPO) host.tempo = t->tempo;
+        host.playing = (t->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+        if (t->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE)
+            host.beat = static_cast<double>(t->song_pos_beats) / static_cast<double>(CLAP_BEATTIME_FACTOR);
+        return host;
+    }
+
+    // While exporting, the host runs faster than time, which the synth cannot follow.
+    bool implementsRender() const noexcept override { return true; }
+    bool renderHasHardRealtimeRequirement() noexcept override { return false; }
+    bool renderSetMode(clap_plugin_render_mode mode) noexcept override {
+        offline = mode == CLAP_RENDER_OFFLINE;
+        return true;
     }
 
     void handle(const clap_event_header& event, Clock::time_point blockStart) noexcept {
@@ -125,11 +153,11 @@ private:
         return true;
     }
 
-    // A project remembers the ports and connects again when it is opened. It does not change the sound.
+    // A project remembers the ports and the clock switch, and connects again when it is opened. It does not change the sound.
     bool implementsState() const noexcept override { return true; }
     bool stateSave(const clap_ostream* stream) noexcept override {
         const auto [input, output] = tasks->ports();
-        const std::string text = std::string(kStateHeader) + "\n" + input + "\n" + output + "\n";
+        const std::string text = std::string(kStateHeader) + "\n" + input + "\n" + output + "\n" + (tasks->clock().isOn() ? kClockOn : kClockOff) + "\n";
         for (std::size_t done = 0; done < text.size();) {
             const auto n = stream->write(stream, text.data() + done, text.size() - done);
             if (n <= 0) return false;
@@ -147,11 +175,13 @@ private:
             text.append(part, static_cast<std::size_t>(n));
         }
         std::istringstream lines(text);
-        std::string header, input, output;
+        std::string header, input, output, clock; // the last one is missing in old projects
         std::getline(lines, header);
         std::getline(lines, input);
         std::getline(lines, output);
+        std::getline(lines, clock);
         if (header != kStateHeader) return false;
+        if (clock == kClockOn || clock == kClockOff) tasks->setClock(clock == kClockOn);
         // Another instance may have connected already.
         if (!input.empty() && !output.empty() && !tasks->state().connected) tasks->connect(input, output);
         return true;
@@ -217,6 +247,7 @@ private:
     NotePlayer notes{[this](const NotePlayer::Message& m) { tasks->play(m); }}; // goes before the tasks it uses
     std::unique_ptr<Editor> editor;
     double sampleRate = 44100;
+    std::atomic<bool> offline{false};
 };
 
 std::uint32_t pluginCount(const clap_plugin_factory*) { return 1; }

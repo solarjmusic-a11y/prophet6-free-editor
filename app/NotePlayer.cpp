@@ -1,28 +1,10 @@
 #include "NotePlayer.h"
+#include "Urgent.h"
 #include <utility>
-#ifdef __APPLE__
-#include <pthread/qos.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#include <timeapi.h>
-#endif
 
 namespace {
 constexpr std::uint8_t kNoteOff = 0x80, kNoteOn = 0x90, kControl = 0xB0, kPressure = 0xD0, kBend = 0xE0;
 constexpr std::uint8_t kPedal = 64, kAllNotesOff = 123;
-
-// Makes the current thread wake up on time.
-struct Urgent {
-#ifdef __APPLE__
-    Urgent() { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); }
-#elif defined(_WIN32)
-    Urgent() {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-        timeBeginPeriod(1); // else Windows rounds waits up to about 16 ms
-    }
-    ~Urgent() { timeEndPeriod(1); }
-#endif
-};
 } // namespace
 
 NotePlayer::NotePlayer(std::function<void(const Message&)> s) : send(std::move(s)), sender([this] { run(); }) {}
@@ -69,7 +51,7 @@ void NotePlayer::wakeSender() {
 }
 
 void NotePlayer::run() {
-    [[maybe_unused]] const Urgent urgent;
+    const Urgent urgent;
     for (;;) {
         if (quit) return releaseHeld();
         if (dropAll.exchange(false)) {
