@@ -19,6 +19,8 @@ struct VirtualSynth {
     }
     ~VirtualSynth() { in.reset(); }
     void receive(const p6::Bytes& m) {
+        const std::lock_guard lock(mutex);
+        if (off) return;
         if (m.size() == 3 && (m[0] & 0xF0) == 0xB0) synth.receive({m[1], m[2]});
         else for (const auto& r : synth.receiveSysEx(m)) deliver(r);
     }
@@ -29,6 +31,21 @@ struct VirtualSynth {
         held.clear();
         out.send_message(r.data(), r.size());
     }
+    void turnKnob(p6::ParameterChange change) {
+        const std::lock_guard lock(mutex);
+        for (const auto cc : synth.turnKnob(change)) out.send_message(0xB0, cc.controller, cc.value);
+    }
+    void choose(int program) {
+        const std::lock_guard lock(mutex);
+        synth.editBuffer = synth.stored({0, program});
+        out.send_message(0xC0, program);
+    }
+    int value(int nrpn) {
+        const std::lock_guard lock(mutex);
+        return synth.editBuffer.data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)];
+    }
+    std::mutex mutex;
+    std::atomic<bool> off{false}; // as if switched off
     std::atomic<bool> holdNext{false};
     p6::Bytes held;
     p6::SimulatedSynth synth; // touched by the MIDI thread only while a request is running
@@ -69,9 +86,71 @@ struct ConnectedSession : Session {
     SynthConnection link;
 };
 
+template <typename Condition>
+static bool soon(Condition condition, std::chrono::milliseconds limit = 3s) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
 static void wait(const SynthTasks& tasks) { while (tasks.state().busy) std::this_thread::sleep_for(10ms); }
 
-int main() {
+static void liveSync() {
+    p6::ByteMap layout;
+    for (const auto& p : p6::programParameters())
+        if (p.offset >= 0) layout[p.nrpn] = static_cast<std::size_t>(p.offset);
+    Session s(layout);
+    SynthTasks tasks(std::filesystem::temp_directory_path() / "p6miditest live");
+    const auto shown = [&](int nrpn) {
+        const auto p = tasks.sound();
+        return p ? p->data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)] : -1;
+    };
+    const auto name = [&] { const auto p = tasks.sound(); return p ? p->name() : ""; };
+
+    check(!tasks.edit({45, 1}), "no edits before connecting");
+    tasks.connect(s.name, s.name);
+    wait(tasks);
+    check(soon([&] { return name() == "Program 0"; }), "sound read after connecting");
+    s.device.turnKnob({45, 99});
+    check(soon([&] { return shown(45) == 99; }), "knob on the synth shows here");
+
+    for (int v = 0; v <= 160; ++v) {
+        tasks.edit({45, v});
+        std::this_thread::sleep_for(1ms);
+    }
+    check(shown(45) == 160 && soon([&] { return s.device.value(45) == 160; }), "a fast move ends on the right value");
+
+    s.device.choose(7);
+    check(soon([&] { return name() == "Program 7"; }), "program change on the synth is followed");
+
+    const auto setReceive = [&](int mode) {
+        const std::lock_guard lock(s.device.mutex);
+        s.device.synth.globals[p6::kGlobalParamReceive] = static_cast<std::uint8_t>(mode);
+    };
+    tasks.takeLog();
+    setReceive(p6::kParamReceiveCc);
+    tasks.edit({46, 33});
+    check(soon([&] { return shown(46) == 0; }), "an ignored edit is not shown as done");
+    check(soon([&] { return !tasks.takeLog().empty(); }), "an ignored edit is explained");
+    setReceive(p6::kParamReceiveNrpn);
+
+    s.device.off = true;
+    check(soon([&] { return !tasks.state().connected; }, 10s) && !tasks.sound(), "a silent synth is noticed");
+    check(!tasks.edit({45, 1}), "no edits while disconnected");
+    {
+        const std::lock_guard lock(s.device.mutex);
+        s.device.synth.editBuffer = s.device.synth.stored({0, 9});
+    }
+    s.device.off = false;
+    check(soon([&] { return name() == "Program 9"; }, 10s) && tasks.state().connected, "reconnects and reads the sound again");
+}
+
+int main(int argc, char**) {
+    liveSync();
+    if (argc > 1) return failures ? 1 : 0; // any argument: only the live test
     p6::ByteMap layout;
     std::size_t offset = 0;
     for (const auto& p : p6::programParameters()) layout[p.nrpn] = offset++;

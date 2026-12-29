@@ -1,5 +1,7 @@
 #pragma once
 #include "p6/SynthLink.h"
+#include <array>
+#include <atomic>
 #include <condition_variable>
 #include <libremidi/libremidi.hpp>
 #include <memory>
@@ -12,10 +14,18 @@ struct PortNames {
 };
 PortNames listPorts();
 
+// Something changed on the synth itself.
+struct SynthEvent {
+    bool programChanged = false;
+    p6::ParameterChange change; // if the program is still the same
+};
+
 // A MIDI connection to one Prophet-6. The request functions block, so call them
 // from a worker thread, one at a time.
 class SynthConnection : public p6::SynthLink {
 public:
+    // onEvent is called on the MIDI thread when takeEvents() has something new.
+    explicit SynthConnection(std::function<void()> onEvent = {}) : notify(std::move(onEvent)) {}
     ~SynthConnection() override { close(); }
 
     // Returns an error text, or an empty string if both ports opened.
@@ -28,7 +38,10 @@ public:
     std::optional<p6::Message> identify();
     std::optional<p6::Bytes> requestGlobals();
 
-    void setParameter(p6::ParameterChange change) override;
+    std::vector<SynthEvent> takeEvents(); // in the order they arrived
+
+    void sendParameter(p6::ParameterChange change);         // does not wait
+    void setParameter(p6::ParameterChange change) override; // waits until it has taken effect
     std::optional<p6::Program> requestEditBuffer() override;
     std::optional<p6::Program> requestProgram(p6::Slot slot) override;
     void sendEditBuffer(const p6::Program& program) override;
@@ -45,11 +58,16 @@ private:
     std::unique_ptr<libremidi::midi_in> in;
     std::unique_ptr<libremidi::midi_out> out;
     std::string inputName, outputName;
-    int channel = 0;        // 0-15
+    int channel = 0;        // 0-15, for sending
+    std::atomic<int> listenTo{0}; // 0-15, or -1 for all channels
     bool needsSync = false; // the last request got no answer, so a late one may still come
     int reopened = 0;
 
+    const std::function<void()> notify;
+    std::array<p6::NrpnDecoder, 16> decoders; // MIDI thread only while the port is open
+
     std::mutex mutex;
+    std::vector<SynthEvent> events;
     std::condition_variable arrived;
     Filter filter; // set only while a request is waiting
     std::optional<p6::Message> reply;

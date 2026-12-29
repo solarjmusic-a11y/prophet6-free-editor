@@ -1,5 +1,6 @@
 #include "p6/Backup.h"
 #include "p6/ByteMapper.h"
+#include "p6/LiveSync.h"
 #include "p6/SimulatedSynth.h"
 #include <algorithm>
 #include <cstdio>
@@ -271,13 +272,121 @@ static void backup() {
     CHECK(!cancelled.complete() && cancelled.saved == 10);
 }
 
+static int stored(const Program& p, int nrpn) {
+    return p.data.at(static_cast<std::size_t>(findParameter(nrpn)->offset));
+}
+
+static void liveEdits() {
+    LiveSync s;
+    CHECK(!s.edit({45, 1}) && !s.sound() && !s.takeNext()); // nothing to edit yet
+    s.load(Program{});
+    CHECK(!s.edit({45, 165}) && !s.edit({45, -1}) && !s.edit({9999, 1}));
+    CHECK(!s.edit({169, 5})); // we do not know where it is stored
+    for (int v = 0; v <= 100; ++v) s.edit({45, v});
+    s.edit({46, 7});
+    CHECK(stored(*s.sound(), 45) == 100);
+    const auto a = s.takeNext(), b = s.takeNext();
+    CHECK(a && a->nrpn == 45 && a->value == 100); // one message with the last value
+    CHECK(b && b->nrpn == 46 && b->value == 7);
+    CHECK(!s.takeNext() && s.needsRead());
+    s.reset();
+    CHECK(!s.sound() && !s.needsRead());
+}
+
+static void liveSynthChanges() {
+    LiveSync s;
+    s.receive({45, 5});
+    CHECK(!s.sound());
+    s.load(Program{});
+    s.receive({45, 50});
+    CHECK(stored(*s.sound(), 45) == 50 && !s.hasNext() && !s.needsRead()); // never sent back
+
+    s.edit({45, 60}); s.takeNext(); s.edit({45, 70});
+    s.receive({45, 60}); // an echo must not pull the control back
+    CHECK(stored(*s.sound(), 45) == 70 && s.hasNext());
+    s.receive({45, 20}); // but a knob turned on the synth wins
+    CHECK(stored(*s.sound(), 45) == 20 && !s.hasNext());
+
+    s.edit({46, 9});
+    s.programChanged();
+    CHECK(!s.hasNext() && s.needsRead());
+    s.load(Program{});
+    CHECK(!s.needsRead());
+    s.receive({1030, 3}); // a global
+    CHECK(!s.needsRead());
+    s.receive({seqNoteNrpn(0, 0), 60});
+    CHECK(s.needsRead());
+}
+
+static void liveConfirmation() {
+    LiveSync s;
+    s.load(Program{});
+    s.edit({45, 60}); s.takeNext();
+    s.edit({46, 8}); // made while the sound is being read
+    CHECK(s.load(Program{}).empty());
+    CHECK(stored(*s.sound(), 45) == 60 && stored(*s.sound(), 46) == 8); // nothing jumps back
+    const auto a = s.takeNext(), b = s.takeNext();
+    CHECK(a && b && !s.takeNext());
+
+    Program took46;
+    took46.data[static_cast<std::size_t>(findParameter(46)->offset)] = 8;
+    CHECK(s.load(took46) == std::vector<int>{45}); // lost twice: report it and show the truth
+    CHECK(*s.sound() == took46 && !s.hasNext() && !s.needsRead());
+}
+
+// Both sides change things at random, messages get lost, programs change. In the
+// end both must have the same sound, and nothing may reach the wrong program.
+static void liveRandom() {
+    ByteMap layout;
+    for (const auto& p : programParameters())
+        if (p.offset >= 0) layout[p.nrpn] = static_cast<std::size_t>(p.offset);
+    const int nrpns[] = {0, 45, 46, 77, 119};
+    for (unsigned seed = 0; seed < 300; ++seed) {
+        std::mt19937 rng(seed);
+        const auto pick = [&rng](int n) { return static_cast<int>(rng() % static_cast<unsigned>(n)); };
+        SimulatedSynth synth(layout);
+        LiveSync s;
+        s.load(synth.editBuffer);
+        bool lossy = true;
+        const auto send = [&] {
+            const auto c = s.takeNext();
+            if (!c || (lossy && pick(10) == 0)) return;
+            for (const auto cc : encodeNrpn(*c)) synth.receive(cc);
+            if (pick(2)) s.receive(*c); // it may echo
+        };
+        for (int i = 0; i < 200; ++i) {
+            const ParameterChange c{nrpns[pick(5)], pick(10)};
+            switch (pick(6)) {
+                case 0: case 1: s.edit(c); break;
+                case 2: synth.turnKnob(c); s.receive(c); break;
+                case 3: case 4: send(); break;
+                default:
+                    if (pick(10) == 0) {
+                        synth.editBuffer = Program{};
+                        s.programChanged();
+                        CHECK(!s.hasNext());
+                    }
+                    if (s.needsRead()) s.load(synth.editBuffer);
+            }
+        }
+        lossy = false;
+        for (int i = 0; i < 3; ++i) {
+            while (s.hasNext()) send();
+            s.load(synth.editBuffer);
+        }
+        CHECK(*s.sound() == synth.editBuffer && !s.hasNext() && !s.needsRead());
+    }
+}
+
 int main() {
     const std::pair<const char*, std::function<void()>> tests[] = {
         {"packing", packing}, {"messages", messages}, {"damaged messages", damagedMessages},
         {"splitting", splitting}, {"nrpn", nrpn}, {"names", names}, {"parameter table", parameterTable},
         {"simulator", simulator}, {"mapper finds layout", mapperFindsLayout},
         {"mapper reports problems", mapperReportsProblems},
-        {"mapper cancel", mapperCancel}, {"backup", backup}};
+        {"mapper cancel", mapperCancel}, {"backup", backup},
+        {"live edits", liveEdits}, {"live synth changes", liveSynthChanges},
+        {"live confirmation", liveConfirmation}, {"live random", liveRandom}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

@@ -10,7 +10,7 @@ SimulatedSynth::SimulatedSynth(ByteMap map)
     for (std::size_t i = 0; i < memory.size(); ++i) memory[i].setName("Program " + std::to_string(i));
     editBuffer = memory[0];
     globals.assign(25, 0);
-    globals[kGlobalParamReceive] = kParamReceiveNrpn;
+    globals[kGlobalParamTransmit] = globals[kGlobalParamReceive] = kParamReceiveNrpn;
 }
 
 Program& SimulatedSynth::stored(Slot s) {

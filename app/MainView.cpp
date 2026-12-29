@@ -1,9 +1,11 @@
 #include "MainView.h"
+#include "p6/Parameters.h"
 #include <algorithm>
 #include <embedded/fonts.h>
 
 namespace {
 constexpr float kLabelWidth = 90, kRow = 30, kGap = 10;
+constexpr int kUpdateMs = 30;
 
 // Keeps the choice while that port exists; otherwise picks a Prophet-6 if there is one.
 void updateChoice(const std::vector<std::string>& ports, std::string& chosen) {
@@ -62,10 +64,10 @@ MainView::MainView(SynthTasks& t)
     };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
-    tasks.say("On the synth, open Globals and set MIDI SysEx to USB, MIDI Out to USB and Param Rcv to NR.");
+    tasks.say("On the synth, open Globals and set MIDI SysEx to USB, MIDI Out to USB, and Param Xmit and Param Rcv to NR.");
     tasks.say("Then choose the Prophet-6 ports and press Connect.");
     timer.onTimerCallback() = [this] { update(); };
-    timer.startTimer(100);
+    timer.startTimer(kUpdateMs);
     update();
 }
 
@@ -79,7 +81,7 @@ bool MainView::requestClose(std::function<void()> whenIdle) {
 
 void MainView::update() {
     const auto s = tasks.state();
-    if (!s.busy && ticks++ % 10 == 0) refreshPorts(); // once a second, so plugging in just works
+    if (!s.busy && ticks++ % (1000 / kUpdateMs) == 0) refreshPorts(); // once a second, so plugging in just works
 
     enable(inputButton, !s.busy);
     enable(outputButton, !s.busy);
@@ -88,12 +90,35 @@ void MainView::update() {
     enable(mapButton, !s.busy && s.connected && s.backedUp);
     enable(cancelButton, s.busy);
     progressBar.set(s.progress);
+    showSound(s);
 
     const auto lines = tasks.takeLog();
     for (const auto& line : lines) logText += line + "\n";
     if (!lines.empty()) logView.setText(logText);
 
     if (!s.busy && onIdle) std::exchange(onIdle, nullptr)();
+}
+
+// The name of the current sound and the last parameter that changed, until there is a panel.
+void MainView::showSound(const SynthTasks::State& state) {
+    auto now = tasks.sound();
+    std::string line = "Not connected";
+    if (state.connected) line = now ? "Live: " + now->name() : "Reading the sound...";
+    if (now && sound) {
+        if (now->name() == sound->name()) {
+            if (*now == *sound) return;
+            for (const auto& p : p6::programParameters()) {
+                if (p.offset < 0) continue;
+                const auto at = static_cast<std::size_t>(p.offset);
+                if (now->data[at] != sound->data[at])
+                    line = "Live: " + now->name() + "    " + p.name + " " + std::to_string(now->data[at]);
+            }
+        }
+    }
+    sound = std::move(now);
+    if (line == soundText) return;
+    soundText = std::move(line);
+    redraw();
 }
 
 void MainView::refreshPorts() {
@@ -125,6 +150,7 @@ void MainView::draw(visage::Canvas& canvas) {
     canvas.setColor(0xffd8dce0);
     canvas.text("From synth", font, visage::Font::kLeft, kGap + 4, kGap, kLabelWidth, kRow);
     canvas.text("To synth", font, visage::Font::kLeft, kGap + 4, 2 * kGap + kRow, kLabelWidth, kRow);
+    canvas.text(soundText, font, visage::Font::kLeft, kGap + 4, 3 * kGap + 2 * kRow, width() - 2 * kGap, kRow);
 }
 
 void MainView::resized() {
@@ -134,6 +160,7 @@ void MainView::resized() {
         b->setBounds(kGap + kLabelWidth, y, w - kLabelWidth, kRow);
         y += kRow + kGap;
     }
+    y += kRow; // the line with the current sound
     const float each = (w - 4 * kGap) / 5;
     float x = kGap;
     for (auto* b : {&connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton}) {

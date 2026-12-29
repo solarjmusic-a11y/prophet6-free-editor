@@ -41,6 +41,7 @@ std::string SynthConnection::open(const std::string& input, const std::string& o
     inputName = input;
     outputName = output;
     channel = 0;
+    listenTo = 0;
     needsSync = false;
     reopened = 0;
     return openPorts();
@@ -55,6 +56,8 @@ std::string SynthConnection::openPorts() {
     const auto outPort = findPort(observer.get_output_ports(), outputName);
     if (!inPort || !outPort) return "The MIDI port is no longer there. Is the synth switched on and plugged in?";
 
+    decoders = {};
+    takeEvents();
     libremidi::input_configuration config;
     config.on_message = [this](const libremidi::message& m) { received(m); };
     config.ignore_sysex = false;
@@ -75,7 +78,11 @@ void SynthConnection::close() {
 std::optional<p6::Message> SynthConnection::identify() {
     auto m = request(p6::makeDeviceInquiry(),
                      [](const p6::Message& r) { return r.type == p6::MessageType::InquiryReply; });
-    if (m) channel = m->channel >= 0 && m->channel < 16 ? m->channel : 0;
+    if (m) {
+        const bool one = m->channel >= 0 && m->channel < 16;
+        channel = one ? m->channel : 0;
+        listenTo = one ? m->channel : -1;
+    }
     return m;
 }
 
@@ -86,9 +93,13 @@ std::optional<p6::Bytes> SynthConnection::requestGlobals() {
     return std::nullopt;
 }
 
-void SynthConnection::setParameter(p6::ParameterChange change) {
+void SynthConnection::sendParameter(p6::ParameterChange change) {
     for (const auto cc : p6::encodeNrpn(change))
         send({static_cast<std::uint8_t>(0xB0 | channel), cc.controller, cc.value});
+}
+
+void SynthConnection::setParameter(p6::ParameterChange change) {
+    sendParameter(change);
     std::this_thread::sleep_for(kSettle);
 }
 
@@ -153,8 +164,34 @@ void SynthConnection::send(const p6::Bytes& message) {
     if (out != nullptr && !message.empty()) out->send_message(message.data(), message.size());
 }
 
+std::vector<SynthEvent> SynthConnection::takeEvents() {
+    const std::lock_guard lock(mutex);
+    return std::exchange(events, {});
+}
+
 void SynthConnection::received(const libremidi::message& m) {
-    if (m.bytes.empty() || m.bytes[0] != 0xF0) return;
+    if (m.bytes.empty()) return;
+    const int kind = m.bytes[0] & 0xF0, from = m.bytes[0] & 0x0F;
+    if (kind == 0xB0 || kind == 0xC0) {
+        if (listenTo >= 0 && listenTo != from) return;
+        auto& decoder = decoders[static_cast<std::size_t>(from)];
+        SynthEvent event;
+        if (kind == 0xC0) {
+            event.programChanged = true;
+        } else {
+            if (m.bytes.size() != 3) return;
+            const auto change = decoder.process({m.bytes[1], m.bytes[2]});
+            if (!change) return;
+            event.change = *change;
+        }
+        {
+            const std::lock_guard lock(mutex);
+            events.push_back(event);
+        }
+        if (notify) notify();
+        return;
+    }
+    if (m.bytes[0] != 0xF0) return;
     auto parsed = p6::parse(p6::Bytes(m.bytes.begin(), m.bytes.end()));
     {
         const std::lock_guard lock(mutex);
