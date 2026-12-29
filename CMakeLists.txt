@@ -17,7 +17,7 @@ endfunction()
 add_library(p6core STATIC
   core/src/SysEx.cpp core/src/Nrpn.cpp core/src/Program.cpp
   core/src/Parameters.cpp core/src/SimulatedSynth.cpp core/src/ByteMapper.cpp
-  core/src/Backup.cpp)
+  core/src/Backup.cpp core/src/LiveSync.cpp)
 target_include_directories(p6core PUBLIC core/include)
 p6_warnings(p6core)
 

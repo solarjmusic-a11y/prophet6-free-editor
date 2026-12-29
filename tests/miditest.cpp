@@ -19,7 +19,9 @@ struct VirtualSynth {
     }
     ~VirtualSynth() { in.reset(); }
     void receive(const p6::Bytes& m) {
-        if (m.size() == 3 && (m[0] & 0xF0) == 0xB0) synth.receive({m[1], m[2]});
+        const std::lock_guard lock(mutex);
+        if (off) return;
+        if (m.size() == 3 && (m[0] & 0xF0) == 0xB0 && (synth.channel > 15 || (m[0] & 0x0F) == synth.channel)) synth.receive({m[1], m[2]});
         else for (const auto& r : synth.receiveSysEx(m)) deliver(r);
     }
     // With holdNext set, one reply is kept back and sent just before the following one.
@@ -29,6 +31,28 @@ struct VirtualSynth {
         held.clear();
         out.send_message(r.data(), r.size());
     }
+    void turnKnob(p6::ParameterChange change) {
+        const std::lock_guard lock(mutex);
+        for (const auto cc : synth.turnKnob(change)) sendCc(synth.channel > 15 ? 0 : synth.channel, cc);
+    }
+    // Sends one change per channel with their messages interleaved, as if from another device.
+    void sendInterleaved(int channelA, p6::ParameterChange a, int channelB, p6::ParameterChange b) {
+        const std::lock_guard lock(mutex);
+        const auto first = p6::encodeNrpn(a), second = p6::encodeNrpn(b);
+        for (std::size_t i = 0; i < first.size(); ++i) { sendCc(channelA, first[i]); sendCc(channelB, second[i]); }
+    }
+    void sendCc(int channel, p6::ControlChange cc) { out.send_message(0xB0 | channel, cc.controller, cc.value); }
+    void choose(int program) {
+        const std::lock_guard lock(mutex);
+        synth.editBuffer = synth.stored({0, program});
+        out.send_message(0xC0, program);
+    }
+    int value(int nrpn) {
+        const std::lock_guard lock(mutex);
+        return synth.editBuffer.data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)];
+    }
+    std::mutex mutex;
+    std::atomic<bool> off{false}; // as if switched off
     std::atomic<bool> holdNext{false};
     p6::Bytes held;
     p6::SimulatedSynth synth; // touched by the MIDI thread only while a request is running
@@ -69,9 +93,102 @@ struct ConnectedSession : Session {
     SynthConnection link;
 };
 
+template <typename Condition>
+static bool soon(Condition condition, std::chrono::milliseconds limit = 3s) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
 static void wait(const SynthTasks& tasks) { while (tasks.state().busy) std::this_thread::sleep_for(10ms); }
 
-int main() {
+static void liveSync() {
+    p6::ByteMap layout;
+    for (const auto& p : p6::programParameters())
+        if (p.offset >= 0) layout[p.nrpn] = static_cast<std::size_t>(p.offset);
+    Session s(layout);
+    SynthTasks tasks(std::filesystem::temp_directory_path() / "p6miditest live");
+    const auto shown = [&](int nrpn) {
+        const auto p = tasks.sound();
+        return p ? p->data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)] : -1;
+    };
+    const auto name = [&] { const auto p = tasks.sound(); return p ? p->name() : ""; };
+
+    check(!tasks.edit({45, 1}), "no edits before connecting");
+    tasks.connect(s.name, s.name);
+    wait(tasks);
+    check(soon([&] { return name() == "Program 0"; }), "sound read after connecting");
+    s.device.turnKnob({45, 99});
+    check(soon([&] { return shown(45) == 99; }), "knob on the synth shows here");
+
+    for (int v = 0; v <= 160; ++v) {
+        tasks.edit({45, v});
+        std::this_thread::sleep_for(1ms);
+    }
+    check(shown(45) == 160 && soon([&] { return s.device.value(45) == 160; }), "a fast move ends on the right value");
+
+    s.device.choose(7);
+    check(soon([&] { return !tasks.sound(); }) && !tasks.edit({45, 160}), "no edits until the new sound is read");
+    check(soon([&] { return name() == "Program 7"; }), "program change on the synth is followed");
+    check(s.device.value(45) == 0, "edits of the old program did not reach the new one");
+
+    tasks.edit({48, 1});
+    tasks.connect(s.name, s.name); // a job starts before the edit is confirmed
+    check(!tasks.edit({48, 1}), "no edits while a job runs");
+    wait(tasks);
+    check(soon([&] { return shown(48) == s.device.value(48); }), "in step again after a job");
+
+    const auto setReceive = [&](int mode) {
+        const std::lock_guard lock(s.device.mutex);
+        s.device.synth.globals[p6::kGlobalParamReceive] = static_cast<std::uint8_t>(mode);
+    };
+    tasks.takeLog();
+    setReceive(p6::kParamReceiveCc);
+    tasks.edit({46, 33});
+    check(soon([&] { return shown(46) == 0; }), "an ignored edit is not shown as done");
+    check(soon([&] { return !tasks.takeLog().empty(); }), "an ignored edit is explained");
+    setReceive(p6::kParamReceiveNrpn);
+
+    s.device.off = true;
+    check(soon([&] { return !tasks.state().connected; }, 10s) && !tasks.sound(), "a silent synth is noticed");
+    check(!tasks.edit({45, 1}), "no edits while disconnected");
+    {
+        const std::lock_guard lock(s.device.mutex);
+        s.device.synth.editBuffer = s.device.synth.stored({0, 9});
+    }
+    s.device.off = false;
+    check(soon([&] { return name() == "Program 9"; }, 10s) && tasks.state().connected, "reconnects and reads the sound again");
+}
+
+static void channels(int channel) {
+    p6::ByteMap layout;
+    for (const auto& p : p6::programParameters())
+        if (p.offset >= 0) layout[p.nrpn] = static_cast<std::size_t>(p.offset);
+    Session s(layout);
+    s.device.synth.channel = channel;
+    SynthTasks tasks("unused");
+    const auto shown = [&](int nrpn) {
+        const auto p = tasks.sound();
+        return p ? p->data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)] : -1;
+    };
+    tasks.connect(s.name, s.name);
+    check(soon([&] { return shown(45) == 0; }), channel > 15 ? "synth on all channels" : "synth on channel 6");
+    s.device.sendInterleaved(5, {45, 80}, 3, {46, 90});
+    s.device.turnKnob({47, 1});
+    check(soon([&] { return shown(47) == 1; }) && shown(45) == 80, "  its messages are followed");
+    check(shown(46) == (channel > 15 ? 90 : 0), "  other channels count only if the synth uses all");
+    tasks.edit({48, 1});
+    check(soon([&] { return s.device.value(48) == 1; }), "  edits reach it");
+}
+
+int main(int argc, char**) {
+    liveSync();
+    channels(5);
+    channels(127);
+    if (argc > 1) return failures ? 1 : 0; // any argument: only the live test
     p6::ByteMap layout;
     std::size_t offset = 0;
     for (const auto& p : p6::programParameters()) layout[p.nrpn] = offset++;

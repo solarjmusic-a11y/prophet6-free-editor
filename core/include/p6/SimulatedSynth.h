@@ -17,6 +17,7 @@ public:
     void receive(ControlChange cc);
     std::array<ControlChange, 4> turnKnob(ParameterChange change); // returns what the synth transmits
 
+    int channel = 0; // 0-15, or 127 for all
     Program editBuffer;
     Bytes globals; // parameter changes are ignored unless Param Rcv is NR, as it is at the start
     Program& stored(Slot slot);

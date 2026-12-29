@@ -11,7 +11,7 @@ private:
     double value = 0;
 };
 
-// The contents of the window. It checks the tasks ten times a second instead of
+// The contents of the window. It checks the tasks about 30 times a second instead of
 // being called from the worker thread.
 class MainView : public visage::Frame {
 public:
@@ -27,6 +27,7 @@ public:
 private:
     void update();
     void refreshPorts();
+    void showSound(const SynthTasks::State& state);
     void choosePort(visage::UiButton& button, const std::vector<std::string>& ports, std::string& chosen);
 
     SynthTasks& tasks;
@@ -34,7 +35,8 @@ private:
     visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton;
     ProgressBar progressBar;
     visage::TextEditor logView;
-    std::string logText;
+    std::string logText, soundText;
+    std::optional<p6::Program> sound;
     PortNames ports;
     std::string input, output;
     int ticks = 0;

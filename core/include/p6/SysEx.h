@@ -34,6 +34,7 @@ Bytes makeEditBufferDump(const Program& program);
 // Positions in Message::globals, as seen on OS 1.7.5.
 constexpr std::size_t kGlobalMidiChannel = 2; // 0 = all, 1-16
 constexpr std::size_t kGlobalParamReceive = 6;
+constexpr std::size_t kGlobalParamTransmit = 5; // same values; seen as 2 when set to NR
 constexpr int kParamReceiveCc = 1; // 0 = off
 constexpr int kParamReceiveNrpn = 2;
 
