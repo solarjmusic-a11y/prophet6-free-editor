@@ -363,8 +363,9 @@ int main() {
         window.setBounds(0, 0, 760, 700);
         panel.setBounds(0, 0, 740, 351);
 
-        auto* filter = panel.section(0);
-        check(filter != nullptr && panel.tabCount() == 1 && panel.activeTab() == 0, "SoundPanel starts with Filter tab");
+        auto *oscillators = panel.section(0), *filter = panel.section(1);
+        check(dynamic_cast<OscillatorSection*>(oscillators) && filter && panel.activeTab() == 0 && oscillators->isVisible() && !filter->isVisible(),
+              "SoundPanel starts with the oscillators");
         check(filter && fitsWithoutOverlap(panel, *filter, filter->children()), "FilterSection controls fit and do not overlap");
         panel.setBounds(0, 0, 740, 351);
 
@@ -411,27 +412,18 @@ int main() {
         check(allEdited, "FilterSection: each control sends the right NRPN and value");
 
         // Tab switching hides the old section, shows the new one, and keeps the sound in sync.
-        struct DummySection : Section {
-            DummySection(const visage::Font& f, EditCallback cb) : Section(std::move(cb)), k(62, "Volume", f) { add(k); }
-            Knob k;
-        };
         edits.clear();
-        auto second = std::make_unique<DummySection>(font, edit);
-        auto* secondPtr = second.get();
-        program.data[static_cast<std::size_t>(p6::findParameter(62)->offset)] = 99;
+        program.data[static_cast<std::size_t>(p6::findParameter(2)->offset)] = 99;
         panel.show(program);
-        panel.addSection("Second", std::move(second));
-        check(panel.tabCount() == 2 && panel.activeTab() == 0 && filter->isVisible() && !secondPtr->isVisible(),
-              "adding a second tab keeps the first active");
         panel.processMouseDown(at(130, 12)); // click second tab
-        check(panel.activeTab() == 1 && !filter->isVisible() && secondPtr->isVisible() &&
-                  secondPtr->control(62)->shown() == 99 && edits.empty(),
+        check(panel.activeTab() == 1 && filter->isVisible() && !oscillators->isVisible() && filter->control(45)->shown(),
               "clicking a tab switches sections and shows the current sound");
         panel.processMouseDown(at(20, 12)); // click first tab
-        check(panel.activeTab() == 0 && filter->isVisible() && !secondPtr->isVisible(), "clicking first tab switches back");
+        check(panel.activeTab() == 0 && !filter->isVisible() && oscillators->isVisible() && oscillators->control(2)->shown() == 99 && edits.empty(),
+              "clicking first tab switches back");
 
         panel.show(std::nullopt);
-        check(edits.empty() && !filter->control(49)->shown() && !secondPtr->control(62)->shown(),
+        check(edits.empty() && !filter->control(49)->shown() && !oscillators->control(2)->shown(),
               "clearing the sound clears all tabs without sending");
         window.setEventHandler(nullptr);
     }

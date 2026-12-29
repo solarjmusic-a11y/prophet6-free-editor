@@ -1,12 +1,11 @@
 #pragma once
-#include "Controls.h"
+#include "Section.h"
 
 // Oscillators 1 and 2, the mixer, slop and glide.
-class OscillatorSection : public visage::Frame {
+class OscillatorSection : public Section {
 public:
-    OscillatorSection(const visage::Font& font, std::function<bool(p6::ParameterChange)> edit);
+    OscillatorSection(const visage::Font& font, EditCallback edit);
 
-    void show(const std::optional<p6::Program>& sound);
     void draw(visage::Canvas& canvas) override;
     void resized() override;
 
