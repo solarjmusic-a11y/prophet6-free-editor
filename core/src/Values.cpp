@@ -70,7 +70,8 @@ std::optional<int> parseValue(const Parameter& p, const std::string& text) {
 
     const std::size_t digits = !s.empty() && (s[0] == '+' || s[0] == '-') ? 1 : 0;
     if (s.size() == digits || s.find_first_not_of("0123456789", digits) != std::string::npos) return std::nullopt;
-    const int size = s.size() - digits > 6 ? 999999 : std::stoi(s.substr(digits)); // too long is just too large
+    int size = 0;
+    for (std::size_t i = digits; i < s.size(); ++i) size = std::min(size * 10 + (s[i] - '0'), 99999); // cannot overflow
     const int number = (s[0] == '-' ? -size : size) + (isBipolar(p) ? kCentre : 0);
     return std::clamp(number, p.min, p.max);
 }

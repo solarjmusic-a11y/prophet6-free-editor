@@ -19,6 +19,28 @@ static visage::MouseEvent at(float x, float y, int clicks = 1, int modifiers = 0
     return e;
 }
 
+// Keeps track of the keyboard focus the way a window does.
+struct Focus {
+    Focus() {
+        handler.request_keyboard_focus = [this](visage::Frame* f) {
+            if (f == focused) return;
+            auto* old = std::exchange(focused, f);
+            if (old) old->processFocusChanged(false, false);
+            if (focused) focused->processFocusChanged(true, false);
+        };
+        handler.keyboard_focused_frame = [this] { return focused; };
+        handler.remove_from_hierarchy = [this](visage::Frame* f) { if (f == focused) focused = nullptr; };
+    }
+    visage::FrameEventHandler handler;
+    visage::Frame* focused = nullptr;
+};
+
+static visage::PopupMenuFrame* menuIn(const visage::Frame& window) {
+    for (auto* child : window.children())
+        if (auto* m = dynamic_cast<visage::PopupMenuFrame*>(child)) return m;
+    return nullptr;
+}
+
 int main() {
     const visage::Font font(14, visage::fonts::Lato_Regular_ttf);
     std::vector<p6::ParameterChange> edits;
@@ -102,11 +124,62 @@ int main() {
     button.processMouseDown(at(50, 50));
     check(button.shown() == 0, "switch off");
 
-    Selector selector(47, "Keyboard", font);
-    selector.onEdit = edit;
-    selector.show(0);
-    selector.choose(2);
-    check(selector.shown() == 2 && edits.back().nrpn == 47 && edits.back().value == 2, "selector");
+    {
+        Focus focus;
+        visage::Frame window;
+        Knob inWindow(45, "Frequency", font);
+        inWindow.onEdit = edit;
+        window.addChild(inWindow);
+        window.setEventHandler(&focus.handler);
+        inWindow.setBounds(0, 0, 100, 100);
+        inWindow.show(10);
+        const auto open = [&] {
+            inWindow.processMouseDown(at(50, 70));
+            inWindow.entry().setText("77");
+            return focus.focused == &inWindow.entry();
+        };
+        check(open(), "typing takes the keyboard focus");
+        focus.handler.request_keyboard_focus(nullptr);
+        check(!inWindow.entry().isVisible() && inWindow.shown() == 10, "clicking elsewhere cancels typing");
+        open();
+        auto scroll = at(50, 30);
+        scroll.precise_wheel_delta_y = 3;
+        inWindow.processMouseWheel(scroll);
+        check(inWindow.shown() == 10, "the wheel does nothing while typing");
+        inWindow.entry().enterPressed();
+        check(inWindow.shown() == 77, "Enter accepts, although hiding the field takes its focus");
+        window.setEventHandler(nullptr);
+    }
+    {
+        Focus focus;
+        visage::Frame window;
+        Selector selector(47, "Keyboard", font);
+        selector.onEdit = edit;
+        window.addChild(selector);
+        window.setEventHandler(&focus.handler);
+        window.setBounds(0, 0, 400, 400);
+        selector.setBounds(0, 0, 100, 100);
+        selector.processMouseDown(at(50, 40));
+        check(!menuIn(window), "no menu without a sound");
+        selector.show(0);
+        selector.processMouseDown(at(50, 40));
+        auto* menu = menuIn(window);
+        check(menu != nullptr, "a click opens the menu");
+        if (menu) menu->optionSelected(visage::PopupMenu("Full", 2), nullptr);
+        check(selector.shown() == 2 && edits.back().nrpn == 47 && edits.back().value == 2, "a menu choice is an edit");
+        if (menu) menu->timerCallback(); // closes it
+        check(!menuIn(window), "then the menu is gone");
+
+        selector.processMouseDown(at(50, 40));
+        menu = menuIn(window);
+        const auto count = edits.size();
+        selector.show(std::nullopt); // another program was chosen on the synth
+        selector.show(1);
+        if (menu) menu->optionSelected(visage::PopupMenu("Off", 0), nullptr);
+        check(menu && edits.size() == count && selector.shown() == 1, "an old menu cannot change the next sound");
+        if (menu) menu->timerCallback();
+        window.setEventHandler(nullptr);
+    }
 
     edits.clear();
     SoundPanel panel(font, edit);

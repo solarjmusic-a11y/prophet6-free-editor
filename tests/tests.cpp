@@ -393,6 +393,7 @@ static void values() {
     CHECK(parseValue(amount, " -5 ") == 122 && parseValue(amount, "5") == 132 && parseValue(amount, "-999") == 0);
     const auto& cutoff = *findParameter(45);
     CHECK(parseValue(cutoff, "300") == 164 && parseValue(cutoff, "-3") == 0 && parseValue(cutoff, "99999999999") == 164);
+    CHECK(parseValue(cutoff, "0000000005") == 5 && parseValue(amount, "-00000000") == 127);
     CHECK(!parseValue(cutoff, "") && !parseValue(cutoff, "-") && !parseValue(cutoff, "abc") && !parseValue(cutoff, "1.5") && !parseValue(cutoff, "12x"));
     CHECK(valueText(*findParameter(47), 1) == "Half" && parseValue(*findParameter(47), "full") == 2);
 }

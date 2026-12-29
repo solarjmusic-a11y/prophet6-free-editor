@@ -70,9 +70,12 @@ public:
 class Selector : public Control {
 public:
     using Control::Control;
+    void show(std::optional<int> newValue) override;
     void draw(visage::Canvas& canvas) override;
     void mouseDown(const visage::MouseEvent& e) override;
-    void choose(int newValue) { change(newValue); }
+private:
+    visage::PopupMenuFrame* menu = nullptr; // belongs to the window; valid while menuAlive is
+    std::weak_ptr<bool> menuAlive;
 };
 
 // Draws an envelope. Changed with the knobs next to it.
@@ -82,6 +85,7 @@ public:
         int attack = 0, decay = 0, sustain = 0, release = 0; // 0-127
         bool operator==(const Shape&) const = default;
     };
+    EnvelopeView();
     void show(std::optional<Shape> newShape);
     void draw(visage::Canvas& canvas) override;
 private:

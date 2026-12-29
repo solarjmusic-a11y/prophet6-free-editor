@@ -121,7 +121,7 @@ void Knob::mouseDrag(const visage::MouseEvent& e) {
 void Knob::mouseUp(const visage::MouseEvent&) { dragging = false; }
 
 bool Knob::mouseWheel(const visage::MouseEvent& e) {
-    if (!value || dragging) return value.has_value();
+    if (!value || dragging || editor.isVisible()) return value.has_value();
     if (e.hasWheelMomentum()) return true; // stop when the fingers stop
     wheel += e.precise_wheel_delta_y;
     const auto steps = static_cast<int>(wheel);
@@ -161,6 +161,12 @@ void Switch::mouseDown(const visage::MouseEvent& e) {
     if (value && e.isLeftButton()) change(*value ? 0 : 1);
 }
 
+// A menu opened for one sound must not change the next one.
+void Selector::show(std::optional<int> newValue) {
+    if (!newValue && !menuAlive.expired()) menu->exit(); // from now on it ignores clicks
+    Control::show(newValue);
+}
+
 void Selector::draw(visage::Canvas& canvas) {
     const float h = std::min(labelHeight() * 1.6f, height() - labelHeight()), y = (height() - labelHeight() - h) / 2;
     canvas.setColor(kBody);
@@ -172,12 +178,18 @@ void Selector::draw(visage::Canvas& canvas) {
 
 void Selector::mouseDown(const visage::MouseEvent& e) {
     if (!value || !e.isLeftButton()) return;
-    visage::PopupMenu menu;
+    if (!menuAlive.expired()) menu->exit();
+    visage::PopupMenu options;
     for (int v = parameter.min; v <= parameter.max; ++v)
-        menu.addOption(v, p6::valueText(parameter, v)).select(v == *value);
-    menu.onSelection() = [this](int v) { choose(v); };
-    menu.show(this);
+        options.addOption(v, p6::valueText(parameter, v)).select(v == *value);
+    options.onSelection() = [this](int v) { change(v); };
+    auto frame = std::make_unique<visage::PopupMenuFrame>(options);
+    menu = frame.get();
+    menuAlive = menu->aliveToken();
+    menu->show(std::move(frame), this, {visage::PopupMenu::kNotSet, visage::PopupMenu::kNotSet});
 }
+
+EnvelopeView::EnvelopeView() { setAlphaTransparency(kNoSoundAlpha); }
 
 void EnvelopeView::show(std::optional<Shape> newShape) {
     if (shape == newShape) return;

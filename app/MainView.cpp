@@ -105,7 +105,7 @@ void MainView::update() {
 void MainView::showSound(const SynthTasks::State& state) {
     // The connection may come back between the two calls, so go by the state alone.
     auto now = state.connected ? tasks.sound() : std::nullopt;
-    panel.show(now);
+    panel.show(state.busy ? std::nullopt : now); // nothing can be edited while a job runs
     std::string line = "Not connected";
     if (state.connected) line = now ? "Live: " + now->name() : "Reading the sound...";
     if (now && sound) {
