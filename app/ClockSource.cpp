@@ -3,45 +3,75 @@
 #include <cmath>
 #include <utility>
 
-BlockTimer::Clock::time_point BlockTimer::start(Clock::time_point now, double seconds) {
-    using namespace std::chrono_literals;
-    auto start = now;
-    if (expected) {
-        const auto late = now - *expected;
-        if (late > -30ms && late < 30ms) start = *expected + late / 10; // else the host paused
-    }
-    expected = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
-    return start;
+namespace {
+constexpr double kOnBeat = 0.02;  // a host starting this little after a beat, in beats, means the beat
+constexpr double kDrift = 0.25;   // a larger difference to the host's position, in beats, is a jump
+constexpr double kGuiding = 0.5;  // seconds in which most of a smaller difference is made up for
+
+double seconds(ClockSource::Time::duration d) { return std::chrono::duration<double>(d).count(); }
+} // namespace
+
+double ClockSource::beatAt(Time time) const { return beat + seconds(time - since) * tempo / 60; }
+
+void ClockSource::moveTo(double newBeat, Time now) {
+    beat = newBeat;
+    since = now;
+    tick = std::llround(std::ceil(newBeat * 24 - 1e-6));
 }
 
-bool ClockSource::isBeat(double beat) { return std::llround(beat * 24) % 24 == 0; }
+void ClockSource::follow(const HostTempo& host, Time now) {
+    const double elapsed = seconds(now - since);
+    beat = beatAt(now); // the old tempo held until now
+    since = now;
+    if (host.tempo > 0) tempo = host.tempo;
 
-bool ClockSource::stop() {
-    const bool tell = started;
-    *this = {};
-    return tell;
-}
-
-bool ClockSource::follow(const Host& host) {
     if (!host.playing) {
         playing = startPending = false;
-        return std::exchange(started, false);
+        if (std::exchange(started, false)) stopPending = true;
+        return;
     }
-    const double now = host.beat.value_or(position);
-    const double wanted = std::max(0.0, std::ceil(now * 24 - 1e-6) / 24 - now); // to the next tick
-    // A small difference is rounding or a tempo change: shift the next tick, but never lose or double one.
-    double shift = wanted - untilTick;
-    shift -= std::round(shift / kTickLength) * kTickLength;
-    const bool small = std::abs(shift) < kTickLength / 4;
+    if (!std::exchange(playing, true)) {
+        double from = host.beat.value_or(0);
+        if (const double past = from - std::round(from); past > 0 && past < kOnBeat) from = std::round(from);
+        moveTo(from, now);
+        startPending = true;
+        return;
+    }
+    if (!host.beat) return;
+    const double difference = *host.beat - beat, whole = std::round(difference), rest = difference - whole;
+    if (std::abs(rest) > kDrift) {
+        moveTo(*host.beat, now);
+        startPending = true;
+        return;
+    }
+    // By whole beats, as in a loop, the pattern goes on. The rest is made up for slowly, by
+    // waiting a little more or less for the next tick, so no tick is ever lost or doubled.
+    tick += std::llround(whole) * 24;
+    beat += whole + rest * (1 - std::exp(-elapsed / kGuiding));
+}
 
-    if (!playing) {
-        playing = startPending = true;
-        untilTick = wanted;
-    } else {
-        untilTick = small ? std::max(0.0, untilTick + shift) : wanted;
-        const double jump = now - position;
-        if (std::abs(jump - std::round(jump)) > kTickLength / 4) startPending = true; // not by whole beats, as a loop would
+std::vector<std::uint8_t> ClockSource::due(Time now) {
+    std::vector<std::uint8_t> messages;
+    if (std::exchange(stopPending, false)) messages.push_back(kStop);
+    if (tempo <= 0) return messages;
+    for (const double at = beatAt(now) * 24 + 1e-6; static_cast<double>(tick) <= at; ++tick) {
+        if (tick % 24 == 0 && std::exchange(startPending, false)) {
+            started = true;
+            messages.push_back(kStart);
+        }
+        messages.push_back(kTick);
     }
-    position = now;
-    return false;
+    return messages;
+}
+
+std::optional<ClockSource::Time> ClockSource::next() const {
+    if (tempo <= 0) return std::nullopt;
+    const double wait = (static_cast<double>(tick) / 24 - beat) * 60 / tempo;
+    return since + std::chrono::duration_cast<Time::duration>(std::chrono::duration<double>(wait));
+}
+
+std::vector<std::uint8_t> ClockSource::finish() {
+    const bool stop = started || stopPending;
+    *this = {};
+    return stop ? std::vector<std::uint8_t>{kStop} : std::vector<std::uint8_t>{};
 }

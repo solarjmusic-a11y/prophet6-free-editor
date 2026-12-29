@@ -30,7 +30,7 @@ The plugin should be the only program that talks to the synth. In Ableton Live's
   synth set MIDI Clock to In and Clock Port to USB. Keep Sync off for the synth in the DAW, or it gets two clocks. This is new
   and has not been tried on a real synth yet.
 - The project remembers the MIDI ports and the clock switch, not the sound.
-- Several instances in one DAW share the connection. Do not run the standalone app at the same time.
+- Several instances in one DAW share the connection, and one of them leads the clock. No clock is sent while exporting. Do not run the standalone app at the same time.
 
 To use the standalone app next to Live instead, turn on Track for the output, so that a MIDI track can play the synth.
 On Windows, a MIDI port can often be used by only one program at a time, so this may not work there.

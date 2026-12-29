@@ -1,4 +1,5 @@
 #pragma once
+#include "ClockSender.h"
 #include "SynthConnection.h"
 #include "p6/LiveSync.h"
 #include <atomic>
@@ -35,15 +36,9 @@ public:
     // Notes and playing controllers, passed on at once from any thread, even while a job runs.
     void play(const std::array<std::uint8_t, 3>& message) { link.play(message); }
 
-    // MIDI clock from the host's tempo. Off at first. Only one plugin instance at a time may
-    // send it, or the synth would run too fast: an instance sends while claimClock is true.
+    // MIDI clock from the host's tempo. Off at first.
     void setClock(bool on);
-    bool clockOn() const { return clock; }
-    bool claimClock(const void* instance) {
-        const void* owner = nullptr;
-        return clockOwner.compare_exchange_strong(owner, instance) || owner == instance;
-    }
-    void releaseClock(const void* instance) { clockOwner.compare_exchange_strong(instance, nullptr); }
+    ClockSender& clock() { return clockSender; }
 
     State state() const;
     std::pair<std::string, std::string> ports() const; // input and output of the last connect()
@@ -72,8 +67,6 @@ private:
 
     const std::filesystem::path folder;
     std::atomic<bool> cancelled{false};
-    std::atomic<bool> clock{false};
-    std::atomic<const void*> clockOwner{nullptr};
 
     mutable std::mutex mutex; // guards this group
     std::condition_variable wake;
@@ -92,6 +85,7 @@ private:
     bool dumpsMissing = false; // the synth answers, but does not send its sound
     Clock::time_point nextStep, nextSend, nextRead, nextPortCheck, nextChannelCheck, quietAfter;
     SynthConnection link;
+    ClockSender clockSender{[this](std::uint8_t status) { link.play({status, 0, 0}); }};
 
     std::thread worker; // last, so it starts when everything else exists
 };

@@ -1,29 +1,10 @@
 #include "NotePlayer.h"
-#include "ClockSource.h"
+#include "Urgent.h"
 #include <utility>
-#ifdef __APPLE__
-#include <pthread/qos.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#include <timeapi.h>
-#endif
 
 namespace {
 constexpr std::uint8_t kNoteOff = 0x80, kNoteOn = 0x90, kControl = 0xB0, kPressure = 0xD0, kBend = 0xE0;
 constexpr std::uint8_t kPedal = 64, kAllNotesOff = 123;
-
-// Makes the current thread wake up on time.
-struct Urgent {
-#ifdef __APPLE__
-    Urgent() { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); }
-#elif defined(_WIN32)
-    Urgent() {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-        timeBeginPeriod(1); // else Windows rounds waits up to about 16 ms
-    }
-    ~Urgent() { timeEndPeriod(1); }
-#endif
-};
 } // namespace
 
 NotePlayer::NotePlayer(std::function<void(const Message&)> s) : send(std::move(s)), sender([this] { run(); }) {}
@@ -46,8 +27,6 @@ bool NotePlayer::isForPlaying(const Message& m) {
 void NotePlayer::play(const Message& message, Clock::time_point when) {
     if (isForPlaying(message)) push({message, when});
 }
-
-void NotePlayer::clock(std::uint8_t status, Clock::time_point when) { push({{status, 0, 0}, when}); }
 
 void NotePlayer::release(Clock::time_point when) { push({{}, when}); }
 
@@ -72,12 +51,12 @@ void NotePlayer::wakeSender() {
 }
 
 void NotePlayer::run() {
-    [[maybe_unused]] const Urgent urgent;
+    const Urgent urgent;
     for (;;) {
-        if (quit) return silence();
+        if (quit) return releaseHeld();
         if (dropAll.exchange(false)) {
             taken = written.load();
-            silence();
+            releaseHeld();
         }
         const auto at = taken.load();
         if (at == written.load()) {
@@ -97,11 +76,6 @@ void NotePlayer::run() {
 void NotePlayer::pass(const Message& m) {
     const auto kind = m[0] & 0xF0;
     if (kind == 0 || (kind == kControl && m[1] == kAllNotesOff)) return releaseHeld();
-    if (kind == 0xF0) {
-        if (m[0] == ClockSource::kStart) started = true;
-        if (m[0] == ClockSource::kStop) started = false;
-        return send(m);
-    }
     const std::size_t key = m[1] & 0x7F;
     if (kind == kNoteOn && m[2] > 0) held.set(key);
     else if (kind == kNoteOn || kind == kNoteOff) held.reset(key);
@@ -114,9 +88,4 @@ void NotePlayer::releaseHeld() {
         if (held.test(key)) send({kNoteOff, static_cast<std::uint8_t>(key), 0});
     held.reset();
     if (std::exchange(pedal, false)) send({kControl, kPedal, 0});
-}
-
-void NotePlayer::silence() {
-    releaseHeld();
-    if (std::exchange(started, false)) send({ClockSource::kStop, 0, 0});
 }

@@ -1,5 +1,5 @@
 // Drives the plugin like a host does, without opening its window.
-#include "ClockSource.h"
+#include "ClockSender.h"
 #include "NotePlayer.h"
 #include "Plugin.h"
 #ifdef __APPLE__
@@ -14,9 +14,11 @@ static void check(bool ok, const char* what) {
     if (!ok) ++failures;
 }
 #endif
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using Message = NotePlayer::Message;
@@ -70,69 +72,124 @@ static void notePlayer() {
     check(sent.empty(), "nothing starts to play once the plugin is being removed");
 }
 
-static void clockTimes() {
-    struct Tick { double beat; std::uint8_t status; };
-    std::vector<Tick> all;
+// A host and the clock following it, in simulated time.
+struct ClockRun {
+    struct Sent { double time; std::uint8_t status; }; // seconds
     ClockSource clock;
-    double beat = 0; // where the host is
-    const auto run = [&](double length, double tempo, bool playing, double block = 0.0107) { // seconds
-        all.clear();
-        for (double t = 0; t < length; t += block) {
-            clock.advance({tempo, playing, playing ? std::optional(beat) : std::nullopt}, block,
-                          [&](double at, std::uint8_t status) { all.push_back({beat + at * tempo / 60, status}); });
+    std::vector<Sent> sent;
+    double now = 0, beat = 0;
+
+    static ClockSource::Time at(double t) { return ClockSource::Time{} + std::chrono::duration_cast<ClockSource::Time::duration>(std::chrono::duration<double>(t + 100)); }
+
+    // `early` blocks are asked for at once, as hosts with large audio buffers do.
+    void run(double length, double tempo, bool playing, double block = 0.0107, int early = 1, double jitter = 0) {
+        const double end = now + length;
+        for (int i = 0; now < end; ++i) {
+            if (i % early == 0) advance(static_cast<double>(i % 3) * jitter / 2);
+            clock.follow({tempo, playing, playing ? std::optional(beat) : std::nullopt}, at(now));
             if (playing) beat += block * tempo / 60;
+            if (i % early == early - 1) advance(block * early - static_cast<double>((i - early + 1) % 3) * jitter / 2);
         }
-    };
-    const auto count = [&](std::uint8_t status) { return std::count_if(all.begin(), all.end(), [&](const Tick& t) { return t.status == status; }); };
-    const auto onGrid = [&] { // every tick once, none missing
-        std::vector<long> ticks;
-        for (const auto& t : all) if (t.status == ClockSource::kTick) {
-            if (std::abs(t.beat * 24 - std::round(t.beat * 24)) > 0.01) return false;
-            ticks.push_back(std::lround(t.beat * 24));
-        }
-        for (std::size_t i = 1; i < ticks.size(); ++i) if (ticks[i] != ticks[i - 1] + 1) return false;
-        return !ticks.empty();
-    };
-
-    run(10, 120, false);
-    check(std::abs(count(ClockSource::kTick) - 480) <= 2 && count(ClockSource::kStart) == 0, "clock runs while the host is stopped");
-    beat = 4;
-    run(10, 120, true);
-    check(all.size() > 1 && all[0].status == ClockSource::kStart && all[0].beat == 4 && count(ClockSource::kStart) == 1, "start comes with the first beat");
-    check(onGrid() && std::abs(count(ClockSource::kTick) - 480) <= 1, "  and every tick follows once");
-    bool steady = true;
-    for (double tempo = 60; tempo < 200; tempo += 7.3) { run(1, tempo, true); steady = steady && onGrid() && count(ClockSource::kStart) == 0; }
-    check(steady, "tempo changes lose and double nothing");
-    run(1, 133, true, 0.2);
-    check(onGrid(), "nor do long blocks");
-    beat = std::round(beat * 1000) / 1000 - 8;
-    run(1, 133, true);
-    check(count(ClockSource::kStart) == 0, "a loop does not start the pattern again");
-    beat += 0.4;
-    run(2, 133, true);
-    const auto start = std::find_if(all.begin(), all.end(), [](const Tick& t) { return t.status == ClockSource::kStart; });
-    check(start != all.end() && std::abs(start->beat - std::round(start->beat)) < 0.001, "a jump to another place starts it on the next beat");
-    run(1, 133, false);
-    check(all[0].status == ClockSource::kStop && count(ClockSource::kStop) == 1 && count(ClockSource::kTick) > 50, "stop comes once, and the clock goes on");
-    beat = 2.3;
-    run(0.1, 60, true);
-    check(count(ClockSource::kStart) == 0, "playing from within a beat waits for the next one");
-    run(0.1, 60, false);
-    check(count(ClockSource::kStop) == 0, "  and needs no stop before that");
-    run(1, 0, true);
-    check(all.empty(), "no tempo, no clock");
-
-    BlockTimer timer;
-    const auto begin = Clock::now();
-    auto last = timer.start(begin, 0.01);
-    double worst = 0;
-    for (int i = 1; i < 500; ++i) {
-        const auto t = timer.start(begin + i * 10ms + (i % 3) * 3ms, 0.01); // called up to 6 ms late
-        if (i > 100) worst = std::max(worst, std::abs(std::chrono::duration<double, std::milli>(t - last).count() - 10));
-        last = t;
     }
-    check(worst < 0.7 && last - (begin + 4990ms) < 7ms, "uneven calls become even times");
-    check(timer.start(begin + 20s, 0.01) == begin + 20s, "a pause is not caught up");
+    void advance(double length) {
+        for (const double end = now + length; now < end - 1e-9;) {
+            now = std::min(end, now + 0.0005);
+            for (const auto status : clock.due(at(now))) sent.push_back({now, status});
+        }
+    }
+    long count(std::uint8_t status) const { return std::count_if(sent.begin(), sent.end(), [&](const Sent& s) { return s.status == status; }); }
+    double worst(double interval, double after) const { // difference to an even clock, in milliseconds
+        double last = -1, result = 0;
+        for (const auto& s : sent) {
+            if (s.status != ClockSource::kTick || s.time < after) continue;
+            if (last >= 0) result = std::max(result, std::abs(s.time - last - interval) * 1000);
+            last = s.time;
+        }
+        return result;
+    }
+};
+
+static void clockTimes() {
+    const auto start = ClockSource::kStart, stop = ClockSource::kStop, tick = ClockSource::kTick;
+    {
+        ClockRun r;
+        r.run(10, 120, false);
+        check(std::abs(r.count(tick) - 480) <= 2 && r.count(start) == 0, "clock runs while the host is stopped");
+        r.sent.clear();
+        r.run(10, 120, true);
+        check(r.sent[0].status == start && r.sent[1].status == tick && r.count(start) == 1, "start comes with the first beat");
+        check(std::abs(r.count(tick) - 480) <= 1 && r.worst(1.0 / 48, 0) < 1.1, "  and an even clock follows");
+        r.sent.clear();
+        const double from = r.beat;
+        for (double tempo = 60; tempo < 200; tempo += 7.3) r.run(1, tempo, true); // the host ends exactly here:
+        check(std::abs(static_cast<double>(r.count(tick)) - (r.beat - from) * 24) < 2 && r.count(start) == 0, "tempo changes lose and double nothing");
+        r.sent.clear();
+        const double before = r.beat;
+        r.run(4, 120, true);
+        r.beat -= 8;
+        r.run(4, 120, true);
+        check(r.count(start) == 0 && std::abs(static_cast<double>(r.count(tick)) - (r.beat + 8 - before) * 24) < 2 && r.worst(1.0 / 48, 0) < 1.6, "a loop goes on evenly, without a new start");
+        r.beat += 0.4;
+        r.sent.clear();
+        r.run(2, 120, true);
+        check(r.count(start) == 1, "a jump to another place starts the pattern again");
+        r.sent.clear();
+        r.clock.follow({0, false, {}}, ClockRun::at(r.now)); // some hosts tell no tempo while stopped
+        r.advance(1);
+        check(r.sent[0].status == stop && r.count(stop) == 1 && r.count(tick) > 40, "stop comes once, and the clock goes on");
+    }
+    {
+        ClockRun r;
+        r.beat = 4.0000242; // beat 4 at 128 bpm, rounded to a whole sample
+        r.run(0.1, 128, true);
+        check(r.count(start) == 1 && r.sent[0].status == start, "a start rounded to the next sample is on the beat");
+    }
+    {
+        ClockRun r;
+        r.beat = 2.3;
+        r.run(0.1, 60, true);
+        r.run(0.1, 60, false);
+        check(r.count(start) == 0 && r.count(stop) == 0, "from within a beat start waits for the next one, and needs no stop before");
+    }
+    for (const auto& [block, early, jitter, what] : {std::tuple{0.01, 1, 0.006, "uneven calls"}, std::tuple{0.00133, 8, 0.0, "eight blocks at once"},
+                                                     std::tuple{0.0464, 2, 0.004, "two very large blocks at once"}}) {
+        ClockRun r;
+        r.run(20, 125, true, block, early, jitter);
+        check(r.worst(0.02, 5) < 1.6 && r.count(start) == 1 && std::abs(r.count(tick) - 1000) <= 8, (std::string(what) + " still give an even clock").c_str());
+    }
+    ClockRun none;
+    none.run(1, 0, true);
+    check(none.sent.empty(), "no tempo, no clock");
+}
+
+static void clockLeader() {
+    std::mutex mutex;
+    std::vector<std::uint8_t> sent;
+    const auto count = [&](std::uint8_t status) { const std::lock_guard lock(mutex); return std::count(sent.begin(), sent.end(), status); };
+    ClockSender sender([&](std::uint8_t s) { const std::lock_guard lock(mutex); sent.push_back(s); });
+    const int a = 0, b = 0; // two instances
+    const auto begin = Clock::now();
+    const auto report = [&](bool first, bool second, std::chrono::milliseconds length) {
+        for (const auto end = Clock::now() + length; Clock::now() < end; std::this_thread::sleep_for(5ms)) {
+            const double beat = std::chrono::duration<double>(Clock::now() - begin).count() * 2.5;
+            if (first) sender.report(&a, {150, true, beat});
+            if (second) sender.report(&b, {30, true, beat / 5}); // recognizable by its tempo
+        }
+    };
+    report(true, true, 100ms);
+    check(count(ClockSource::kTick) == 0, "no clock while it is off");
+    sender.turn(true);
+    report(true, true, 1000ms);
+    const auto ticks = count(ClockSource::kTick); // 60 a second from the first instance, 12 from the second
+    check(ticks >= 50 && ticks <= 64, "only one instance leads the clock");
+    report(false, true, 1000ms); // the first falls silent without leaving
+    const auto after = count(ClockSource::kTick) - ticks;
+    check(after >= 15 && after <= 40, "the other takes over when it falls silent");
+    std::this_thread::sleep_for(800ms);
+    check(count(ClockSource::kStop) == 1, "stop is sent when all fall silent");
+    const auto silent = count(ClockSource::kTick);
+    std::this_thread::sleep_for(100ms);
+    check(count(ClockSource::kTick) == silent, "  and the clock ends");
 }
 
 // The smallest possible host.
@@ -268,11 +325,11 @@ static void clockToSynth() {
     transport.tempo = 150; // 60 ticks a second
     const auto count = [&](std::uint8_t status) { const std::lock_guard lock(s.device.mutex); return std::count(s.device.clock.begin(), s.device.clock.end(), status); };
     std::int64_t frames = 0;
-    const auto run = [&](std::chrono::milliseconds length) {
+    const auto run = [&](std::chrono::milliseconds length, bool both = true) {
         const auto begin = Clock::now();
         for (std::int64_t done = 0; done * 1000 < length.count() * 48000; done += 64) {
             transport.song_pos_beats = static_cast<std::int64_t>(static_cast<double>(frames) / 48000 * 2.5 * static_cast<double>(CLAP_BEATTIME_FACTOR));
-            first.process<clap_event_note>({}, &transport);
+            if (both) first.process<clap_event_note>({}, &transport);
             second.process<clap_event_note>({}, &transport);
             if (transport.flags & CLAP_TRANSPORT_IS_PLAYING) frames += 64;
             std::this_thread::sleep_until(begin + std::chrono::microseconds((done + 64) * 1000000 / 48000));
@@ -288,17 +345,24 @@ static void clockToSynth() {
     run(200ms);
     check(soon([&] { return count(0xFA) == 1; }) && count(0xFC) == 0, "start is sent once");
     first.stop();
-    check(soon([&] { return count(0xFC) == 1; }), "stop is sent when the instance ends");
     const auto then = count(0xF8);
-    run(200ms);
-    check(soon([&] { return count(0xF8) > then + 5; }), "the other instance takes over");
+    run(500ms, false);
+    check(soon([&] { return count(0xF8) > then + 25; }) && count(0xFA) == 1 && count(0xFC) == 0, "the other instance goes on without a break");
+    transport.flags &= ~static_cast<std::uint32_t>(CLAP_TRANSPORT_IS_PLAYING);
+    run(100ms, false);
+    check(soon([&] { return count(0xFC) == 1; }), "stop is sent when the host stops");
     second.stop();
+    std::this_thread::sleep_for(800ms);
+    const auto end = count(0xF8);
+    std::this_thread::sleep_for(100ms);
+    check(count(0xF8) == end, "no clock without an instance");
 }
 #endif
 
 int main() {
     notePlayer();
     clockTimes();
+    clockLeader();
     lifeInAHost();
 #ifdef __APPLE__
     withSynth();

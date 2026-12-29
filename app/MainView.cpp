@@ -71,7 +71,7 @@ MainView::MainView(SynthTasks& t, bool host)
         tasks.say("Cancelling...");
         tasks.cancel();
     };
-    clockButton.onToggle() = [this](visage::Button*, bool) { tasks.setClock(!tasks.clockOn()); };
+    clockButton.onToggle() = [this](visage::Button*, bool) { tasks.setClock(!tasks.clock().isOn()); };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
     std::tie(input, output) = tasks.ports(); // after the window was closed and opened again
@@ -99,7 +99,7 @@ void MainView::update() {
     enable(mapButton, !s.busy && s.connected && s.backedUp);
     enable(cancelButton, s.busy);
     progressBar.set(s.progress);
-    if (const char* clock = tasks.clockOn() ? "Clock: on" : "Clock: off"; clockText != clock) clockButton.setText(clockText = clock);
+    if (const char* clock = tasks.clock().isOn() ? "Clock: on" : "Clock: off"; clockText != clock) clockButton.setText(clockText = clock);
     showSound(s);
 
     const auto lines = tasks.logSince(logSeen);
