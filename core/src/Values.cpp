@@ -28,13 +28,21 @@ bool isBipolar(const Parameter& p) {
 const std::vector<const char*>* valueNames(const Parameter& p) {
     static const std::vector<const char*> offOn{"Off", "On"}, keyAmount{"Off", "Half", "Full"},
         glideMode{"FR", "FRA", "FT", "FTA"}, // as on the display: fixed rate, fixed time; A: only when playing legato
-        lfoShape{"Triangle", "Sawtooth", "Reverse Saw", "Square", "Random"};
+        lfoShape{"Triangle", "Sawtooth", "Reverse Saw", "Square", "Random"},
+        keyMode{"Low", "Low Retrig", "High", "High Retrig", "Last", "Last Retrig"},
+        arpMode{"Up", "Down", "Up + Down", "Random", "Assign"},
+        arpRange{"1 Octave", "2 Octaves", "3 Octaves"},
+        arpTimeSig{"Half", "Qtr", "8th", "8th D", "8th S", "8th T", "16th", "16th S", "16th T", "32nd"};
     switch (p.nrpn) {
         case 28: return &glideMode;
         case 47: case 51: return &keyAmount;
         case 90: return &lfoShape;
         case 119: return &fx1Types();
         case 127: return &fx2Types();
+        case 158: return &keyMode;
+        case 161: return &arpMode;
+        case 162: return &arpRange;
+        case 163: return &arpTimeSig;
         case 170: case 171: return nullptr; // two values, but not off and on
         default: return p.min == 0 && p.max == 1 ? &offOn : nullptr;
     }

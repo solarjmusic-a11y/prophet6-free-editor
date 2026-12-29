@@ -3,6 +3,7 @@
 #include "FilterSection.h"
 #include "ModSection.h"
 #include "OscillatorSection.h"
+#include "PlaySection.h"
 #include <algorithm>
 
 namespace {
@@ -15,7 +16,8 @@ SoundPanel::SoundPanel(const visage::Font& f, Section::EditCallback edit) : font
     addSection("Oscillators", std::make_unique<OscillatorSection>(font, edit));
     addSection("Filter", std::make_unique<FilterSection>(font, edit));
     addSection("Amp", std::make_unique<AmpSection>(font, edit));
-    addSection("Mod", std::make_unique<ModSection>(font, std::move(edit)));
+    addSection("Mod", std::make_unique<ModSection>(font, edit));
+    addSection("Play", std::make_unique<PlaySection>(font, std::move(edit)));
 }
 
 void SoundPanel::addSection(std::string name, std::unique_ptr<Section> s) {
