@@ -13,11 +13,18 @@ and a click on the number lets you type a value.
 ## Library
 
 Press Library to see the programs in your newest backup. Choose another backup from the menu, or drop a `.syx` file onto the
-list. Search by name or number, and double-click a program to hear it.
+list. Search by name or number.
 
-Auditioning replaces the current sound on the synth but changes no stored program. Your own sound is kept first, with its unsaved changes:
-Put my sound back returns it. Choosing a program on the synth ends the audition, and then it cannot be put back.
-The synth's display may keep showing the old program number. FX 2 reverbs in banks from 2015 may sound wrong for now
+Click a program to try it, or step through the list with the arrow keys. Two boxes show which sound is which:
+
+- **My sound** is the one you had before, with its unsaved changes. "Back to my sound" returns to it and to its number.
+- **Trying** is the program you hear now. "Keep this one" makes it your sound, and the old one is let go.
+
+Trying changes no stored program. If the synth still holds the program under that number, the synth selects it. Otherwise only its
+sound is sent. If you have edited the program you are trying, the first click on another one asks before the edits are dropped.
+Going back drops them. Choosing a program on the synth ends the trial, and then your old sound cannot be put back.
+
+FX 2 reverbs in banks from 2015 may sound wrong for now
 (see `docs/protocol.md`).
 
 ## In a DAW

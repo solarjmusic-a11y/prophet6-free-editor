@@ -9,6 +9,8 @@ constexpr std::uint8_t kProphet6Id = 0x2D;
 constexpr int kNumBanks = 10;
 constexpr int kProgramsPerBank = 100;
 
+constexpr std::uint8_t kBankSelect = 32; // controller, 0-9; a program change (0-99) follows
+
 struct Slot {
     int bank = 0;    // 0-9
     int program = 0; // 0-99

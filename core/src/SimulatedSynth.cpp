@@ -35,7 +35,10 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
             reply.insert(reply.end(), globals.begin(), globals.end());
             reply.push_back(0xF7);
             break;
-        case MessageType::EditBufferDump: editBuffer = m.program; break;
+        case MessageType::EditBufferDump:
+            editBuffer = m.program;
+            ++soundsReceived;
+            break;
         case MessageType::ProgramDump:
             // ASSUMED: writes to the permanent factory banks (5-9) are silently ignored.
             if (m.slot.isUser()) stored(m.slot) = m.program;
@@ -48,7 +51,17 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
     return {reply};
 }
 
+void SimulatedSynth::programChange(int program) {
+    if (!followsProgramChanges) return;
+    selected = {bank, program};
+    editBuffer = stored(selected);
+}
+
 void SimulatedSynth::receive(ControlChange cc) {
+    if (cc.controller == kBankSelect) {
+        if (cc.value < kNumBanks) bank = cc.value;
+        return;
+    }
     if (globals.at(kGlobalParamReceive) != kParamReceiveNrpn) return;
     if (const auto change = decoder.process(cc)) apply(*change);
 }

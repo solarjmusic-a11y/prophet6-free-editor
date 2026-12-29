@@ -34,7 +34,9 @@ On one macOS 13.7.8 machine, a virtual MIDI source silently stops delivering aft
 A program using only CoreMIDI shows the same thing, with any MIDI library. Reconnecting the receiver does not help, only recreating the source does.
 `tests/miditest.cpp` therefore creates a fresh virtual synth for each phase. The USB port of a Prophet-6 Module is not affected: 1000 programs and 200 edit buffers came through without a gap.
 
-- **Asking for a stored program also selects it.** The edit buffer is replaced, so unsaved edits are lost. `backupPrograms` reads the
+- **Asking for a stored program replaces the edit buffer**, so unsaved edits are lost. It does not switch the synth to that program:
+  when the library relied on it, the display kept the old number, and trying programs worked worse than sending their sound. Bank Select (controller 32, 0-9) and a
+  program change (0-99) should switch it, as the manual says; not yet confirmed on a real synth. `backupPrograms` reads the
   current sound first and puts it back.
 - **Sometimes the module answers inquiries but sends no dumps at all**, neither edit buffer, globals nor programs, for minutes, and then
   works again without having been switched off. Seen only while Ableton Live was open with Track and Sync enabled for the synth's input

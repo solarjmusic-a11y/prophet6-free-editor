@@ -322,48 +322,142 @@ static void audition() {
     tasks.edit({46, 44});
     auto mine = tasks.sound(); // the edit has not been sent yet
     if (mine) mine->data[600] = 77;
+    const auto sounds = [&] { const std::lock_guard lock(s.device.mutex); return s.device.synth.soundsReceived; };
+    const auto selected = [&] { const std::lock_guard lock(s.device.mutex); return s.device.synth.selected; };
+    const auto trying = [&] { return tasks.trial().has_value(); };
+    std::size_t seen = 0;
+    const auto warned = [&] {
+        bool found = false;
+        for (const auto& line : tasks.logSince(seen)) found = found || line.find("has changed since this backup") != std::string::npos;
+        return found;
+    };
+    check(tasks.state().canAudition && tasks.audition(stored[311], p6::Slot{3, 11}), "a stored program as the first one");
+    wait(tasks);
+    check(selected() == p6::Slot({3, 11}) && playing() == stored[311] && sounds() == 0 && !warned(), "is selected, and no sound is sent");
+    check(tasks.goBack(p6::Slot{0, 0}), "back to a number that was guessed");
+    wait(tasks);
+    check(mine && playing() == *mine && !trying(), "every unsaved change is back");
+    check(selected() == p6::Slot({0, 0}) && tasks.state().slot == p6::Slot({0, 0}), "and so is the number");
+    check(soon([&] { return tasks.sound() == mine; }), "and shows here");
     check(tasks.state().canAudition && tasks.audition(other), "audition");
     wait(tasks);
-    check(soon([&] { return playing() == other && s.name() == "Other"; }) && tasks.state().auditioning, "the program plays, and shows here");
+    check(soon([&] { return playing() == other && s.name() == "Other"; }) && trying(), "the program plays, and shows here");
     check(tasks.edit({45, 9}) && soon([&] { return s.device.value(45) == 9; }), "and can be edited");
     auto third = other;
     third.setName("Third");
-    check(tasks.audition(third), "another one");
+    check(soon([&] { const auto t = tasks.trial(); return t && t->edited && !t->asking; }), "which is noticed");
+    tasks.audition(third);
     wait(tasks);
+    auto t = tasks.trial();
+    check(t && t->asking && t->trying.program == other && s.device.value(45) == 9, "so it is not simply replaced");
+    check(soon([&] { return tasks.edit({45, 10}); }) && soon([&] { return s.device.value(45) == 10; }) && !tasks.trial()->asking,
+          "another edit takes the question back");
+    tasks.audition(third);
+    wait(tasks);
+    check(tasks.trial()->asking && playing().name() == "Other", "and it is asked again");
+    check(mine && t && t->original.program == *mine, "and the original is still the first sound");
+    check(tasks.audition(third), "asked again");
+    wait(tasks);
+    t = tasks.trial();
+    check(t && !t->asking && !t->edited && t->trying.program == third, "it is");
     check(soon([&] { return playing() == third; }), "plays too");
-    check(tasks.endAudition(), "back");
+    int before = sounds();
+    check(tasks.audition(stored[312], p6::Slot{3, 12}), "one that is stored on the synth");
     wait(tasks);
-    check(mine && playing() == *mine && !tasks.state().auditioning, "the first sound is back, with every unsaved change");
-    check(!tasks.endAudition(), "which happens once");
+    check(selected() == p6::Slot({3, 12}) && playing() == stored[312] && sounds() == before && !warned(), "is selected there");
+    check(tasks.audition(other, p6::Slot{3, 13}), "one that has changed there since");
+    wait(tasks);
+    check(playing() == other && sounds() == before + 1 && warned(), "plays as in the backup, and the log says so");
+    { const std::lock_guard lock(s.device.mutex); s.device.synth.followsProgramChanges = false; }
+    tasks.logSince(seen);
+    check(tasks.audition(stored[405], p6::Slot{4, 5}), "a synth that does not switch");
+    wait(tasks);
+    bool told = false;
+    for (const auto& line : tasks.logSince(seen)) told = told || line.find("did not switch to program 405") != std::string::npos;
+    check(playing() == stored[405] && told, "plays the sound all the same, and the log says so");
+    { const std::lock_guard lock(s.device.mutex); s.device.synth.followsProgramChanges = true; }
+    check(tasks.goBack(), "back");
+    wait(tasks);
+    check(mine && playing() == *mine && !trying(), "the first sound is back, with every unsaved change");
+    check(!tasks.goBack(), "which happens once");
     check(allStored() == stored, "no stored program was changed");
 
     check(soon([&] { return s.name() == "Program 0"; }), "in step again");
+    s.device.echoes = true;
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    wait(tasks);
+    std::this_thread::sleep_for(100ms);
+    check(trying() && tasks.state().slot == p6::Slot({3, 12}), "a synth that reports our choice does not end the trial");
+    before = sounds();
+    check(tasks.goBack(p6::Slot{9, 99}), "back to a number that is known");
+    wait(tasks);
+    check(mine && playing() == *mine && selected() == p6::Slot({0, 0}) && tasks.state().slot == p6::Slot({0, 0}) && !trying(),
+          "restores the number, and the unsaved changes");
+    check(soon([&] { return s.name() == "Program 0"; }), "in step");
+    tasks.audition(stored[405], p6::Slot{4, 5});
+    wait(tasks);
+    check(tasks.keepTrial() && !trying() && !tasks.goBack(), "the program tried is kept");
+    check(soon([&] { return s.name() == stored[405].name(); }), "in step");
+    before = sounds();
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    wait(tasks);
+    tasks.goBack(p6::Slot{9, 99});
+    wait(tasks);
+    check(playing() == stored[405] && selected() == p6::Slot({4, 5}) && sounds() == before, "a known number needs no guess and no sound");
+    s.device.setChannel(4, true);
+    check(soon([&] { return s.name() == stored[405].name(); }), "on another channel");
+    std::this_thread::sleep_for(1500ms);
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    wait(tasks);
+    check(selected() == p6::Slot({3, 12}) && playing() == stored[312], "programs are selected as well");
+    s.device.echoes = false;
+    s.device.setChannel(0, true);
+    std::this_thread::sleep_for(1500ms);
     tasks.audition(other);
     wait(tasks);
     s.device.choose(7);
-    check(soon([&] { return !tasks.state().auditioning; }), "choosing a program on the synth ends the audition");
+    check(soon([&] { return !trying(); }), "choosing a program on the synth ends the audition");
     check(!tasks.state().canAudition && !tasks.audition(other), "and there is nothing to keep until that one is read");
     check(soon([&] { return s.name() == "Program 7"; }), "it is read");
 
     const auto setDumps = [&](bool on) { const std::lock_guard lock(s.device.mutex); s.device.synth.sendsDumps = on; };
     setDumps(false);
-    tasks.audition(other);
+    before = sounds();
+    const auto still = selected();
+    tasks.audition(other, p6::Slot{3, 14});
     wait(tasks);
-    check(!tasks.state().auditioning && playing().name() == "Program 7", "a sound that cannot be read is not replaced");
+    check(!trying() && playing().name() == "Program 7" && sounds() == before && selected() == still,
+          "a sound that cannot be read is not replaced");
     setDumps(true);
     check(soon([&] { return s.name() == "Program 7"; }, 15s), "it is read again");
     tasks.audition(other);
     wait(tasks);
     check(soon([&] { return s.name() == "Other"; }), "now it can be");
     setDumps(false);
-    tasks.endAudition();
+    tasks.logSince(seen);
+    tasks.audition(stored[312], p6::Slot{3, 12});
     wait(tasks);
-    check(tasks.state().auditioning, "an unconfirmed return can be tried again");
+    check(!warned() && playing() == other, "without a reply nothing is claimed about the program");
+    tasks.goBack();
+    wait(tasks);
+    check(trying(), "an unconfirmed return can be tried again");
     setDumps(true);
     { const std::lock_guard lock(s.device.mutex); s.device.synth.editBuffer = other; } // as if the first try got lost
-    tasks.endAudition();
+    tasks.goBack();
     wait(tasks);
-    check(!tasks.state().auditioning && playing().name() == "Program 7", "and then works");
+    check(!trying() && playing().name() == "Program 7", "and then works");
+    check(selected() == p6::Slot({0, 7}) && tasks.state().slot != p6::Slot({3, 7}), "without mixing up the banks");
+    check(soon([&] { return s.name() == "Program 7"; }), "in step");
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    wait(tasks);
+    tasks.goBack(p6::Slot{0, 7});
+    wait(tasks);
+    check(selected() == p6::Slot({0, 7}) && playing().name() == "Program 7", "a program chosen on the synth without its bank is found again");
+    check(soon([&] { return s.name() == "Program 7"; }), "in step");
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    s.device.choose(8); // right after the click
+    wait(tasks);
+    check(soon([&] { return s.name() == "Program 8"; }) && !trying() && playing().name() == "Program 8", "one chosen on the synth meanwhile wins");
 }
 
 // Runs the named parts, or all of them. They are independent, so they can run at the same time.
