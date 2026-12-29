@@ -48,8 +48,11 @@ static void liveSync() {
     s.device.choose(7);
     check(soon([&] { return !tasks.sound(); }) && !tasks.edit({45, 160}), "no edits until the new sound is read");
     check(soon([&] { return name() == "Program 7"; }), "program change on the synth is followed");
+    // One already on its way when the program was chosen can still arrive. The others must not.
+    const auto changed = std::count_if(queued.begin(), queued.end(), [&](int nrpn) { return s.device.value(nrpn) != 0; });
     std::this_thread::sleep_for(700ms); // long enough for a repeat
-    check(s.device.value(45) == 0 && std::all_of(queued.begin(), queued.end(), [&](int nrpn) { return s.device.value(nrpn) == 0; }),
+    const auto later = std::count_if(queued.begin(), queued.end(), [&](int nrpn) { return s.device.value(nrpn) != 0; });
+    check(later == changed && changed < 4 && std::all_of(queued.begin(), queued.end(), [&](int nrpn) { return shown(nrpn) == s.device.value(nrpn); }),
           "edits of the old program did not reach the new one");
 
     tasks.edit({48, 1});

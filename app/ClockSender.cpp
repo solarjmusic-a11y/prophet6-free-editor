@@ -23,13 +23,21 @@ ClockSender::~ClockSender() {
 void ClockSender::turn(bool newOn) {
     {
         const std::lock_guard lock(mutex);
+        if (newOn && !on) { // nothing from before counts
+            while (!tryLock()) std::this_thread::yield();
+            leader = nullptr;
+            latest = {};
+            fresh = false;
+            unlock();
+        }
         on = newOn;
     }
     changed.notify_one();
 }
 
 void ClockSender::report(const void* instance, const HostTempo& host) {
-    if (!on || !tryLock()) return;
+    if (!tryLock()) return;
+    if (!on) return unlock(); // asked only now, so that turn() can clear what came before
     const auto now = Clock::now();
     if (leader == nullptr || leader == instance || now - latestAt > kTakeOver) {
         leader = instance;
@@ -60,11 +68,6 @@ void ClockSender::run() {
         while (quit || !on) {
             lock.unlock();
             sendAll(source.finish());
-            while (!tryLock()) std::this_thread::yield();
-            leader = nullptr; // nothing from before counts when it is switched on again
-            latest = {};
-            fresh = false;
-            unlock();
             running = false;
             lock.lock();
             if (quit) return;
@@ -74,13 +77,16 @@ void ClockSender::run() {
 
         std::optional<HostTempo> report;
         Clock::time_point at;
+        bool restarts = false;
         while (!tryLock()) std::this_thread::yield();
         if (std::exchange(fresh, false)) report = latest;
         at = latestAt;
+        restarts = begins;
         unlock();
 
         const auto now = Clock::now();
         if (report && now - at < kGone) {
+            if (restarts) source.follow({report->tempo, false, {}}, at); // we may have been too late to see the stop
             source.follow(*report, at);
             running = true;
         } else if (running && now - at > kGone) {
