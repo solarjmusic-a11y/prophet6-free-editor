@@ -26,7 +26,7 @@ if(WIN32)
   target_link_libraries(p6app PUBLIC winmm)
 endif()
 
-add_library(p6ui STATIC Controls.cpp Section.cpp OscillatorSection.cpp FilterSection.cpp SoundPanel.cpp LibraryView.cpp MainView.cpp)
+add_library(p6ui STATIC Controls.cpp Section.cpp EnvelopeSection.cpp OscillatorSection.cpp FilterSection.cpp AmpSection.cpp SoundPanel.cpp LibraryView.cpp MainView.cpp)
 target_link_libraries(p6ui PUBLIC p6app visage VisageEmbeddedFonts)
 
 add_executable(Prophet6Editor WIN32 MACOSX_BUNDLE Main.cpp)

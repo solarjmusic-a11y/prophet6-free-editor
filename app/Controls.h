@@ -89,6 +89,7 @@ public:
     };
     EnvelopeView();
     void show(std::optional<Shape> newShape);
+    std::optional<Shape> shown() const { return shape; }
     void draw(visage::Canvas& canvas) override;
 private:
     std::optional<Shape> shape;

@@ -363,67 +363,88 @@ int main() {
         window.setBounds(0, 0, 760, 700);
         panel.setBounds(0, 0, 740, 351);
 
-        auto *oscillators = panel.section(0), *filter = panel.section(1);
-        check(dynamic_cast<OscillatorSection*>(oscillators) && filter && panel.activeTab() == 0 && oscillators->isVisible() && !filter->isVisible(),
+        auto *oscillators = panel.section(0), *filter = panel.section(1), *amp = panel.section(2);
+        check(dynamic_cast<OscillatorSection*>(oscillators) && filter && amp && panel.tabCount() == 3 &&
+                  panel.activeTab() == 0 && oscillators->isVisible() && !filter->isVisible() && !amp->isVisible(),
               "SoundPanel starts with the oscillators");
         check(filter && fitsWithoutOverlap(panel, *filter, filter->children()), "FilterSection controls fit and do not overlap");
+        check(amp && fitsWithoutOverlap(panel, *amp, amp->children()), "AmpSection controls fit and do not overlap");
         panel.setBounds(0, 0, 740, 351);
 
-        const std::pair<int, int> filterValues[] = {
-            {45, 120}, {46, 90}, {47, 1}, {48, 1}, {77, 180},
-            {49, 60},  {50, 40}, {51, 2}, {52, 0}, {82, 50},
-            {78, 30},  {79, 45}, {80, 100}, {81, 55},
+        const auto testSection = [&](Section* section, const std::vector<std::pair<int, int>>& values,
+                                     std::optional<EnvelopeView::Shape> expectedEnv, const char* name) {
+            edits.clear();
+            EnvelopeView* envView = nullptr;
+            for (auto* child : section->children())
+                if (auto* e = dynamic_cast<EnvelopeView*>(child)) envView = e;
+            bool allFound = true, noneShown = true;
+            for (const auto& [nrpn, _] : values) {
+                auto* c = section ? section->control(nrpn) : nullptr;
+                if (!c) { allFound = false; continue; }
+                if (c->shown()) noneShown = false;
+                useControl(c, window);
+            }
+            check(allFound, (std::string(name) + " has all controls").c_str());
+            check(noneShown && edits.empty() && !menuIn(window) && (!expectedEnv || (envView && !envView->shown())),
+                  (std::string(name) + ": no sound means nothing can be edited").c_str());
+
+            p6::Program program;
+            for (const auto& [nrpn, val] : values)
+                program.data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)] = static_cast<std::uint8_t>(val);
+            panel.show(program);
+            bool allMatch = true;
+            for (const auto& [nrpn, val] : values)
+                if (!section || !section->control(nrpn) || section->control(nrpn)->shown() != val) allMatch = false;
+            check(edits.empty() && allMatch && (!expectedEnv || (envView && envView->shown() == expectedEnv)),
+                  (std::string(name) + ": showing a sound displays values and sends nothing").c_str());
+
+            bool allEdited = true;
+            for (const auto& [nrpn, val] : values) {
+                auto* c = section->control(nrpn);
+                const auto beforeCount = edits.size();
+                const auto* p = p6::findParameter(nrpn);
+                const int expected = p->max == 1 ? (val ? 0 : 1) : (val < p->max ? val + 1 : p->min);
+                useControl(c, window);
+                if (edits.size() != beforeCount + 1 || edits.back().nrpn != nrpn || edits.back().value != expected ||
+                    c->shown() != expected)
+                    allEdited = false;
+            }
+            check(allEdited, (std::string(name) + ": each control sends the right NRPN and value").c_str());
+            panel.show(std::nullopt);
+            if (expectedEnv) check(envView && !envView->shown(), (std::string(name) + ": envelope clears without a sound").c_str());
         };
 
-        // No sound: nothing can be edited.
-        edits.clear();
-        bool allFound = true, noneShown = true;
-        for (const auto& [nrpn, _] : filterValues) {
-            auto* c = filter ? filter->control(nrpn) : nullptr;
-            if (!c) { allFound = false; continue; }
-            if (c->shown()) noneShown = false;
-            useControl(c, window);
-        }
-        check(allFound, "FilterSection has all 14 controls");
-        check(noneShown && edits.empty() && !menuIn(window), "FilterSection: no sound means nothing can be edited");
-
-        // Showing a sound updates every control and sends nothing.
-        p6::Program program;
-        for (const auto& [nrpn, val] : filterValues)
-            program.data[static_cast<std::size_t>(p6::findParameter(nrpn)->offset)] = static_cast<std::uint8_t>(val);
-        panel.show(program);
-        bool allMatch = true;
-        for (const auto& [nrpn, val] : filterValues)
-            if (!filter || !filter->control(nrpn) || filter->control(nrpn)->shown() != val) allMatch = false;
-        check(edits.empty() && allMatch, "FilterSection: showing a sound displays values and sends nothing");
-
-        // Each control sends the right NRPN and value.
-        bool allEdited = true;
-        for (const auto& [nrpn, val] : filterValues) {
-            auto* c = filter->control(nrpn);
-            const auto beforeCount = edits.size();
-            const auto* p = p6::findParameter(nrpn);
-            const int expected = p->max == 1 ? (val ? 0 : 1) : (val < p->max ? val + 1 : p->min);
-            useControl(c, window);
-            if (edits.size() != beforeCount + 1 || edits.back().nrpn != nrpn || edits.back().value != expected ||
-                c->shown() != expected)
-                allEdited = false;
-        }
-        check(allEdited, "FilterSection: each control sends the right NRPN and value");
+        testSection(filter,
+                    {{45, 120}, {46, 90}, {47, 1}, {48, 1}, {77, 180},
+                     {49, 60},  {50, 40}, {51, 2}, {52, 0}, {82, 50},
+                     {78, 30},  {79, 45}, {80, 100}, {81, 55}},
+                    EnvelopeView::Shape{30, 45, 100, 55}, "FilterSection");
+        testSection(amp,
+                    {{62, 110}, {63, 40}, {66, 95}, {67, 15}, {68, 35}, {69, 85}, {70, 50}, {71, 1}},
+                    EnvelopeView::Shape{15, 35, 85, 50}, "AmpSection");
 
         // Tab switching hides the old section, shows the new one, and keeps the sound in sync.
         edits.clear();
+        p6::Program program;
         program.data[static_cast<std::size_t>(p6::findParameter(2)->offset)] = 99;
+        program.data[static_cast<std::size_t>(p6::findParameter(45)->offset)] = 88;
+        program.data[static_cast<std::size_t>(p6::findParameter(62)->offset)] = 77;
         panel.show(program);
-        panel.processMouseDown(at(130, 12)); // click second tab
-        check(panel.activeTab() == 1 && filter->isVisible() && !oscillators->isVisible() && filter->control(45)->shown(),
+        panel.processMouseDown(at(130, 12)); // click second tab (Filter)
+        check(panel.activeTab() == 1 && filter->isVisible() && !oscillators->isVisible() && !amp->isVisible() &&
+                  filter->control(45)->shown() == 88,
               "clicking a tab switches sections and shows the current sound");
+        panel.processMouseDown(at(250, 12)); // click third tab (Amp)
+        check(panel.activeTab() == 2 && amp->isVisible() && !filter->isVisible() && !oscillators->isVisible() &&
+                  amp->control(62)->shown() == 77,
+              "clicking the Amp tab switches to it and shows the current sound");
         panel.processMouseDown(at(20, 12)); // click first tab
-        check(panel.activeTab() == 0 && !filter->isVisible() && oscillators->isVisible() && oscillators->control(2)->shown() == 99 && edits.empty(),
+        check(panel.activeTab() == 0 && !filter->isVisible() && !amp->isVisible() && oscillators->isVisible() &&
+                  oscillators->control(2)->shown() == 99 && edits.empty(),
               "clicking first tab switches back");
 
         panel.show(std::nullopt);
-        check(edits.empty() && !filter->control(49)->shown() && !oscillators->control(2)->shown(),
+        check(edits.empty() && !filter->control(49)->shown() && !oscillators->control(2)->shown() && !amp->control(62)->shown(),
               "clearing the sound clears all tabs without sending");
         window.setEventHandler(nullptr);
     }

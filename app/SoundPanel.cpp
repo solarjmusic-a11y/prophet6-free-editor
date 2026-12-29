@@ -1,4 +1,5 @@
 #include "SoundPanel.h"
+#include "AmpSection.h"
 #include "FilterSection.h"
 #include "OscillatorSection.h"
 #include <algorithm>
@@ -11,7 +12,8 @@ constexpr unsigned kText = 0xffd8dce0, kDimText = 0xff8a929b, kAccent = 0xffff9a
 
 SoundPanel::SoundPanel(const visage::Font& f, Section::EditCallback edit) : font(f) {
     addSection("Oscillators", std::make_unique<OscillatorSection>(font, edit));
-    addSection("Filter", std::make_unique<FilterSection>(font, std::move(edit)));
+    addSection("Filter", std::make_unique<FilterSection>(font, edit));
+    addSection("Amp", std::make_unique<AmpSection>(font, std::move(edit)));
 }
 
 void SoundPanel::addSection(std::string name, std::unique_ptr<Section> s) {
