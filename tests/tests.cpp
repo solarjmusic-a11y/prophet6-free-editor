@@ -253,24 +253,33 @@ static void backup() {
     SimulatedSynth s(inventedLayout());
     s.stored({9, 99}) = randomProgram(10);
     s.dropReplies = 2;
+    s.editBuffer = randomProgram(11); // an edited sound that is stored nowhere
+    const auto current = s.editBuffer;
     SimLink link(s);
     const auto r = backupPrograms(link);
-    CHECK(r.complete() && r.saved == 1000 && link.writes == 0);
+    CHECK(r.complete() && r.saved == 1000);
+    CHECK(r.restored && s.editBuffer == current && link.writes == 1);
     const auto split = splitSysEx(r.syx);
     CHECK(split.messages.size() == 1000 && split.strayBytes == 0);
     CHECK(parse(split.messages.back()).program == s.stored({9, 99}));
 
     s.dropReplies = 100000;
     const auto silent = backupPrograms(link);
-    CHECK(!silent.complete() && silent.saved == 0 && silent.failed.size() == 3); // gives up early
+    CHECK(!silent.complete() && !silent.started && link.writes == 1); // touches nothing without the current sound
 
-    s.dropReplies = 3; // one program lost for good: reported, never hidden
-    const auto partial = backupPrograms(link);
+    s.dropReplies = 0;
+    int gone = 0;
+    const auto lost = backupPrograms(link, 3, [&](int done, int) { if (done == 5) { s.dropReplies = 100000; gone = done; } return true; });
+    CHECK(gone == 5 && lost.saved == 5 && lost.failed.size() == 3 && !lost.restored); // gives up early
+
+    s.dropReplies = 0;
+    s.editBuffer = current; // one program lost for good: reported, never hidden
+    const auto partial = backupPrograms(link, 3, [&](int done, int) { if (done == 1) s.dropReplies = 3; return true; });
     CHECK(!partial.complete() && partial.saved == 999 && partial.failed.size() == 1);
 
     s.dropReplies = 0;
     const auto cancelled = backupPrograms(link, 3, [](int done, int) { return done < 10; });
-    CHECK(!cancelled.complete() && cancelled.saved == 10);
+    CHECK(!cancelled.complete() && cancelled.saved == 10 && cancelled.restored && s.editBuffer == current);
 }
 
 static int stored(const Program& p, int nrpn) {

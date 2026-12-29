@@ -5,7 +5,6 @@
 using namespace std::chrono_literals;
 
 namespace {
-constexpr auto kReplyTimeout = 1500ms; // a dump takes about 0.4 s over a DIN cable
 constexpr auto kSettle = 20ms;         // after a parameter change
 constexpr auto kDumpSettle = 500ms;    // after sending a whole program
 
@@ -102,9 +101,9 @@ void SynthConnection::setParameter(p6::ParameterChange change) {
     std::this_thread::sleep_for(kSettle);
 }
 
-std::optional<p6::Program> SynthConnection::requestEditBuffer() {
+std::optional<p6::Program> SynthConnection::requestEditBuffer(std::chrono::milliseconds timeout) {
     const auto m = request(p6::makeEditBufferRequest(),
-                           [](const p6::Message& r) { return r.type == p6::MessageType::EditBufferDump; });
+                           [](const p6::Message& r) { return r.type == p6::MessageType::EditBufferDump; }, timeout);
     if (m) return m->program;
     return std::nullopt;
 }
@@ -122,9 +121,9 @@ void SynthConnection::sendEditBuffer(const p6::Program& program) {
     std::this_thread::sleep_for(kDumpSettle);
 }
 
-std::optional<p6::Message> SynthConnection::request(const p6::Bytes& message, Filter wanted) {
+std::optional<p6::Message> SynthConnection::request(const p6::Bytes& message, Filter wanted, std::chrono::milliseconds timeout) {
     if (needsSync && !resync()) return std::nullopt;
-    auto result = exchange(message, std::move(wanted));
+    auto result = exchange(message, std::move(wanted), timeout);
     needsSync = !result;
     return result;
 }
@@ -146,7 +145,7 @@ bool SynthConnection::resync() {
     return true;
 }
 
-std::optional<p6::Message> SynthConnection::exchange(const p6::Bytes& message, Filter wanted) {
+std::optional<p6::Message> SynthConnection::exchange(const p6::Bytes& message, Filter wanted, std::chrono::milliseconds timeout) {
     if (!isOpen()) return std::nullopt;
     std::unique_lock lock(mutex);
     reply.reset();
@@ -154,7 +153,7 @@ std::optional<p6::Message> SynthConnection::exchange(const p6::Bytes& message, F
     lock.unlock();
     send(message);
     lock.lock();
-    arrived.wait_for(lock, kReplyTimeout, [this] { return reply.has_value(); });
+    arrived.wait_for(lock, timeout, [this] { return reply.has_value(); });
     filter = nullptr;
     return std::exchange(reply, std::nullopt);
 }

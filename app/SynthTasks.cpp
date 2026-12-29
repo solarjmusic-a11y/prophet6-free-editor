@@ -20,6 +20,7 @@ constexpr auto kQuiet = 300ms;       // without changes, before the sound is rea
 constexpr auto kCheckInterval = 2s;  // how often an idle synth is asked whether it is still there
 constexpr auto kRetry = 1s;          // between attempts to reconnect
 constexpr auto kDumpRetry = 3s;      // between attempts to read the sound if the synth does not send it
+constexpr auto kDumpWait = 500ms;    // for such an attempt, because edits have to wait meanwhile
 
 std::string text(const std::filesystem::path& p) {
     const auto u = p.u8string();
@@ -203,25 +204,31 @@ void SynthTasks::followSynth() {
 // Once both sides have been quiet for a moment. Call with the mutex locked.
 SynthTasks::Clock::time_point SynthTasks::nextRead() const {
     if (!sync.needsRead()) return Clock::time_point::max();
-    return std::max({readAfter, nextSend, lastChange + kQuiet});
+    return std::max({readAfter, nextSend, lastChange + kQuiet, dumpRetryAt});
 }
 
 // seen: the value of changesSeen when we decided to read.
 void SynthTasks::readSound(int seen) {
     const int reopened = link.timesReopened();
-    auto program = link.requestEditBuffer();
-    if (!program && !dumpsMissing) program = link.requestEditBuffer(); // the second try also reopens the ports if needed
+    auto program = dumpsMissing ? link.requestEditBuffer(kDumpWait) : link.requestEditBuffer();
     if (!program) {
-        if (!stillThere()) return connectionLost();
+        if (!link.identify()) return connectionLost(); // this also reopens the ports if needed
+        lastAnswer = Clock::now();
+        if (!dumpsMissing) program = link.requestEditBuffer();
+    }
+    if (!program) {
         // Not a lost connection: reconnecting would only repeat this forever.
         if (!std::exchange(dumpsMissing, true))
-            say("The synth answers but does not send its sound. In Globals, set MIDI SysEx to USB. "
-                "If it is, switch the synth off and on. This continues by itself once it works.");
-        readAfter = Clock::now() + kDumpRetry;
+            say("The synth answers but does not send its sound. If Ableton or another program is playing, "
+                "stop it for a moment. Otherwise check that MIDI SysEx is set to USB in Globals. "
+                "Knobs keep working if the sound was already shown.");
+        dumpRetryAt = Clock::now() + kDumpRetry;
         const std::lock_guard lock(mutex);
-        return sync.programChanged(); // what we had can no longer be trusted
+        if (link.timesReopened() != reopened) sync.programChanged(); // we may have missed that it did
+        return;
     }
     if (std::exchange(dumpsMissing, false)) say("The synth sends its sound again.");
+    dumpRetryAt = {};
     lastAnswer = Clock::now();
     readAfter = lastAnswer + kQuiet;
 
@@ -260,6 +267,7 @@ void SynthTasks::connectionLost() {
 void SynthTasks::setConnected(bool connected) {
     live = connected ? Live::On : Live::Off;
     dumpsMissing = false;
+    dumpRetryAt = {};
     nextSend = readAfter = lastAnswer = Clock::now();
     const std::lock_guard lock(mutex);
     current.connected = connected;
@@ -297,8 +305,13 @@ void SynthTasks::connectJob(const std::string& input, const std::string& output)
 }
 
 void SynthTasks::backUpJob() {
-    say("Reading all 1000 programs. Nothing is written to the synth.");
+    say("Reading all 1000 programs. The synth steps through them, then gets the current sound back. "
+        "Stored programs are not changed.");
     const auto r = p6::backupPrograms(link, 3, progress());
+    if (!r.started) return say("The synth did not send its current sound, so the backup was not started. "
+                               "If Ableton or another program is playing, stop it and try again.");
+    say(r.restored ? "The current sound is back, although the synth may show another program number."
+                   : "Could not confirm that the current sound is back. Reselect the program on the synth.");
     if (r.saved == 0) return say("No programs were read, so no file was saved.");
 
     const auto file = newFile(r.complete() ? "Prophet-6 backup" : "Prophet-6 INCOMPLETE backup", ".syx");

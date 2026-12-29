@@ -2,6 +2,7 @@
 #include "p6/SynthLink.h"
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <libremidi/libremidi.hpp>
 #include <memory>
@@ -40,14 +41,16 @@ public:
 
     void sendParameter(p6::ParameterChange change);         // does not wait
     void setParameter(p6::ParameterChange change) override; // waits until it has taken effect
-    std::optional<p6::Program> requestEditBuffer() override;
+    std::optional<p6::Program> requestEditBuffer() override { return requestEditBuffer(kReplyTimeout); }
+    std::optional<p6::Program> requestEditBuffer(std::chrono::milliseconds timeout);
     std::optional<p6::Program> requestProgram(p6::Slot slot) override;
     void sendEditBuffer(const p6::Program& program) override;
 
 private:
     using Filter = std::function<bool(const p6::Message&)>;
-    std::optional<p6::Message> request(const p6::Bytes& message, Filter wanted);
-    std::optional<p6::Message> exchange(const p6::Bytes& message, Filter wanted);
+    static constexpr std::chrono::milliseconds kReplyTimeout{1500}; // a dump takes about 0.4 s over a DIN cable
+    std::optional<p6::Message> request(const p6::Bytes& message, Filter wanted, std::chrono::milliseconds timeout = kReplyTimeout);
+    std::optional<p6::Message> exchange(const p6::Bytes& message, Filter wanted, std::chrono::milliseconds timeout = kReplyTimeout);
     bool resync();
     std::string openPorts();
     void send(const p6::Bytes& message);

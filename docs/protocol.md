@@ -34,8 +34,11 @@ On one macOS 13.7.8 machine, a virtual MIDI source silently stops delivering aft
 A program using only CoreMIDI shows the same thing, with any MIDI library. Reconnecting the receiver does not help, only recreating the source does.
 `tests/miditest.cpp` therefore creates a fresh virtual synth for each phase. The USB port of a Prophet-6 Module is not affected: 1000 programs and 200 edit buffers came through without a gap.
 
-- With MIDI SysEx set to something other than USB, the inquiry is presumably still answered over USB, but no dumps are sent.
-  Seen once: a module answered 49 of 49 inquiries and no request for the edit buffer, globals or a program.
+- **Asking for a stored program also selects it.** The edit buffer is replaced, so unsaved edits are lost. `backupPrograms` reads the
+  current sound first and puts it back.
+- **Sometimes the module answers inquiries but sends no dumps at all**, neither edit buffer, globals nor programs, for minutes, and then
+  works again without having been switched off. Seen twice while Ableton Live was open. The cause is not known. We suspect that it
+  happens while the module receives MIDI clock. Another possible cause is a MIDI SysEx setting other than USB.
 
 ## Live sync: assumptions
 

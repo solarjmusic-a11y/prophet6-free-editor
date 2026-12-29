@@ -156,6 +156,17 @@ static void liveSync() {
         const std::lock_guard lock(s.device.mutex);
         s.device.synth.sendsDumps = on;
     };
+    // Without dumps the panel keeps working for the sound it already has.
+    setDumps(false);
+    tasks.edit({45, 33});
+    check(soon([&] { return s.device.value(45) == 33; }), "no dumps: the edit arrives");
+    check(soon([&] { return !tasks.takeLog().empty(); }, 6s), "  and the problem is noticed");
+    check(tasks.edit({46, 44}) && soon([&] { return s.device.value(46) == 44; }), "  the next edit works too");
+    s.device.turnKnob({47, 1});
+    check(soon([&] { return shown(47) == 1; }) && shown(45) == 33 && shown(46) == 44, "  so do knobs on the synth");
+    setDumps(true);
+    check(soon([&] { return !tasks.takeLog().empty(); }, 8s) && shown(45) == 33 && s.device.value(45) == 33, "  dumps are back, nothing jumps");
+
     tasks.takeLog();
     setDumps(false);
     s.device.choose(8);
@@ -172,6 +183,27 @@ static void liveSync() {
     check(!tasks.sound() && !tasks.edit({45, 1}), "nothing can be edited meanwhile");
     setDumps(true);
     check(soon([&] { return name() == "Program 8"; }, 8s), "and goes on once the setting is right");
+
+    setDumps(false);
+    s.device.choose(9);
+    check(soon([&] { return !tasks.takeLog().empty(); }, 8s), "no sound again");
+    s.device.off = true;
+    check(soon([&] { return !tasks.state().connected; }, 9s), "switching off is noticed in this state too");
+    setDumps(true);
+    s.device.off = false;
+    check(soon([&] { return name() == "Program 9"; }, 10s), "and so is switching on");
+    tasks.takeLog();
+    s.device.choose(8);
+    std::this_thread::sleep_for(30ms); // so that it is switched off while the sound is about to be read
+    s.device.off = true;
+    const auto offAt = std::chrono::steady_clock::now();
+    check(soon([&] { return !tasks.state().connected; }, 9s) && std::chrono::steady_clock::now() - offAt < 6s,
+          "switching off during a read is noticed within 6 s");
+    bool wrongHint = false;
+    for (const auto& line : tasks.takeLog()) wrongHint = wrongHint || line.find("MIDI SysEx") != std::string::npos;
+    check(!wrongHint, "and not explained as a wrong setting");
+    s.device.off = false;
+    check(soon([&] { return name() == "Program 8"; }, 10s), "back again");
 
     s.device.off = true;
     check(soon([&] { return !tasks.state().connected; }, 10s) && !tasks.sound(), "a silent synth is noticed");
