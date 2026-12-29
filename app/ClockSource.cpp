@@ -14,13 +14,14 @@ double seconds(ClockSource::Time::duration d) { return std::chrono::duration<dou
 double ClockSource::beatAt(Time time) const { return beat + seconds(time - since) * tempo / 60; }
 
 void ClockSource::moveTo(double newBeat, Time now) {
+    if (const double past = newBeat - std::round(newBeat); past > 0 && past < kOnBeat) newBeat = std::round(newBeat);
     beat = newBeat;
     since = now;
     tick = std::llround(std::ceil(newBeat * 24 - 1e-6));
 }
 
 void ClockSource::follow(const HostTempo& host, Time now) {
-    const double elapsed = seconds(now - since);
+    const double elapsed = std::min(seconds(now - since), 0.05); // so that a gap does not end in many ticks at once
     beat = beatAt(now); // the old tempo held until now
     since = now;
     if (host.tempo > 0) tempo = host.tempo;
@@ -31,9 +32,7 @@ void ClockSource::follow(const HostTempo& host, Time now) {
         return;
     }
     if (!std::exchange(playing, true)) {
-        double from = host.beat.value_or(0);
-        if (const double past = from - std::round(from); past > 0 && past < kOnBeat) from = std::round(from);
-        moveTo(from, now);
+        moveTo(host.beat.value_or(0), now);
         startPending = true;
         return;
     }

@@ -34,6 +34,7 @@ private:
     HostTempo latest;
     Clock::time_point latestAt{};
     bool fresh = false;
+    bool begins = false; // `latest` is the first report since the host began to play
 
     std::mutex mutex; // for sleeping while off; never used by audio threads
     std::condition_variable changed;

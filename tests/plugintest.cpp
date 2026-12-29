@@ -16,6 +16,7 @@ static void check(bool ok, const char* what) {
 #endif
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <tuple>
@@ -151,6 +152,21 @@ static void clockTimes() {
         r.run(0.1, 60, false);
         check(r.count(start) == 0 && r.count(stop) == 0, "from within a beat start waits for the next one, and needs no stop before");
     }
+    {
+        ClockRun r;
+        r.run(0.7, 128, true);
+        r.sent.clear();
+        r.beat = 8.0000242; // the same after a jump
+        r.run(0.1, 128, true);
+        check(r.count(start) == 1 && r.sent[0].status == start, "  and so is a jump rounded to the next sample");
+        r.sent.clear();
+        r.advance(0.305); // nobody reports for a while
+        r.beat += 0.305 * 128 / 60 + 0.2;
+        r.run(1, 128, true);
+        double closest = 1;
+        for (std::size_t i = 1; i < r.sent.size(); ++i) closest = std::min(closest, r.sent[i].time - r.sent[i - 1].time);
+        check(closest > 0.007, "a gap does not end in many ticks at once");
+    }
     for (const auto& [block, early, jitter, what] : {std::tuple{0.01, 1, 0.006, "uneven calls"}, std::tuple{0.00133, 8, 0.0, "eight blocks at once"},
                                                      std::tuple{0.0464, 2, 0.004, "two very large blocks at once"}}) {
         ClockRun r;
@@ -190,6 +206,44 @@ static void clockLeader() {
     const auto silent = count(ClockSource::kTick);
     std::this_thread::sleep_for(100ms);
     check(count(ClockSource::kTick) == silent, "  and the clock ends");
+}
+
+static void clockSwitch() {
+    std::mutex mutex;
+    std::vector<std::uint8_t> sent;
+    const auto all = [&] { const std::lock_guard lock(mutex); return sent; };
+    const auto sender = std::make_unique<ClockSender>([&](std::uint8_t s) { const std::lock_guard lock(mutex); sent.push_back(s); });
+    const int instance = 0;
+    bool first = true;
+    for (int i = 0; i < 20; ++i) { // several blocks at once when playing begins
+        sender->turn(true);
+        sender->report(&instance, {125, false, {}});
+        std::this_thread::sleep_for(10ms);
+        { const std::lock_guard lock(mutex); sent.clear(); }
+        for (int block = 0; block < 4; ++block) sender->report(&instance, {125, true, block * 0.0967});
+        std::this_thread::sleep_for(15ms);
+        const auto now = all();
+        first = first && std::count(now.begin(), now.end(), ClockSource::kStart) == 1;
+        sender->turn(false);
+        std::this_thread::sleep_for(5ms);
+    }
+    check(first, "start is not missed when the host asks for several blocks at once");
+
+    bool quiet = true;
+    for (int i = 0; i < 20; ++i) { // off right after a report, which must not be used later
+        sender->turn(true);
+        std::this_thread::sleep_for(3ms);
+        sender->report(&instance, {125, true, 0.0});
+        sender->turn(false);
+        std::this_thread::sleep_for(5ms);
+        { const std::lock_guard lock(mutex); sent.clear(); }
+        sender->turn(true);
+        std::this_thread::sleep_for(10ms);
+        quiet = quiet && all().empty();
+        sender->turn(false);
+        std::this_thread::sleep_for(3ms);
+    }
+    check(quiet, "nothing from before is sent when the clock is switched on again");
 }
 
 // The smallest possible host.
@@ -363,6 +417,7 @@ int main() {
     notePlayer();
     clockTimes();
     clockLeader();
+    clockSwitch();
     lifeInAHost();
 #ifdef __APPLE__
     withSynth();

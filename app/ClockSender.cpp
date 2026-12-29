@@ -33,9 +33,13 @@ void ClockSender::report(const void* instance, const HostTempo& host) {
     const auto now = Clock::now();
     if (leader == nullptr || leader == instance || now - latestAt > kTakeOver) {
         leader = instance;
-        latest = host;
-        latestAt = now;
-        fresh = true;
+        // Hosts may ask for several blocks at once. The one with which playing begins must not be missed.
+        if (!(fresh && begins && host.playing)) {
+            begins = host.playing && (!latest.playing || now - latestAt > kGone);
+            latest = host;
+            latestAt = now;
+            fresh = true;
+        }
     }
     unlock();
 }
@@ -53,9 +57,14 @@ void ClockSender::run() {
     const auto sendAll = [this](const std::vector<std::uint8_t>& messages) { for (const auto m : messages) send(m); };
     std::unique_lock lock(mutex);
     for (;;) {
-        if (quit || !on) {
+        while (quit || !on) {
             lock.unlock();
             sendAll(source.finish());
+            while (!tryLock()) std::this_thread::yield();
+            leader = nullptr; // nothing from before counts when it is switched on again
+            latest = {};
+            fresh = false;
+            unlock();
             running = false;
             lock.lock();
             if (quit) return;
