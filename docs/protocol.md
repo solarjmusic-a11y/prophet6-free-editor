@@ -1,6 +1,8 @@
 # Prophet-6 protocol notes
 
-Sources: Operation Manual DSI-10079R 06-15 (Appendix C) and Sequential's v1.01 factory bank.
+Sources: [Operation Manual 2.1](https://sequential.com/wp-content/uploads/2021/02/Prophet-6-Operation-Manual-2.1.pdf) (Appendix C),
+the first edition from 2015, and Sequential's v1.01 factory bank from 2015. Both manuals give the same MIDI tables, apart from one typo,
+so both are out of date where this page says the hardware differs.
 
 ## Confirmed in the factory bank (500 programs)
 
@@ -10,14 +12,17 @@ Sources: Operation Manual DSI-10079R 06-15 (Appendix C) and Sequential's v1.01 f
 ## Confirmed on a Prophet-6 Module
 
 - Device inquiry, program requests for all 1000 slots, and edit buffer requests and dumps.
-- The inquiry reply ends in three version bytes (01 07 05, read as OS 1.7.5), not the single byte in the 2015 manual.
+- The inquiry reply ends in three version bytes (01 07 05, read as OS 1.7.5), not the single byte in the manuals.
 - A globals dump has one byte per parameter (25 bytes), not nibbles. Byte 2 matches the MIDI channel from the inquiry reply.
   Coarse and fine tune appear to be swapped compared with the NRPN order. Byte 6 is Param Rcv: 1 = CC, 2 = NR,
-  confirmed by changing it. The 2015 manual gives different numbers.
+  confirmed by changing it. The manuals give different numbers.
 - 88 of the 89 parameters in `Parameters.cpp` have a known byte. No two share one.
-- NRPN 127 is FX 2 Type. The manual prints it as "FX 1 Select".
 - Pitch bend range is stored as 1-12, not 0-24: neither 0 nor 24 was accepted as sent.
-- FX types go further than in the manual. Stored programs use 0-9 for FX 1 and 0-13 for FX 2.
+- FX types go further than in the MIDI tables: 0-9 for FX 1 and 0-13 for FX 2.
+- **The FX 2 reverbs were renumbered.** In the 2015 bank they are 6-9, on OS 1.7.5 they are 10-13. We matched the 500 factory
+  programs by their sound settings to see this. Programs from old banks therefore need converting, or they get the wrong effect.
+- FX names: Off, BBD, DDL, CHO, PH1, PH2, PH3, RIN, FL1, FL2, and for FX 2 also HAL, ROO, PLA, SPR. The order of 6-9 follows the
+  list in the manual and has not been checked against the display.
 
 ## Documented, not yet tried on hardware
 
@@ -34,6 +39,6 @@ A program using only CoreMIDI shows the same thing, with any MIDI library. Recon
 - Where the sequencer length (NRPN 169) is stored. Changing it did not alter the edit buffer. Byte 94 is a guess: it sits between
   the other sequencer settings.
 - Bytes 32-34, 47, 56, 57, 60, 88, 97-106 and 127. They are kept as they are.
-- What the FX types missing from the 2015 manual are called.
+- How to tell whether a program uses the old or the new FX 2 numbers, and whether the synth converts old programs itself.
 - Sequencer data appears to start at byte 128. Some note bytes exceed the documented 108, up to 188. The high bit may mark ties or rests.
 - Whether the synth ignores writes to the factory banks (5-9), and how fast it accepts messages.

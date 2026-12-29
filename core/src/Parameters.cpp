@@ -3,7 +3,7 @@
 
 namespace p6 {
 
-// Numbers and ranges: Prophet-6 Operation Manual (DSI-10079R 06-15), pages 72-73.
+// Numbers and ranges: Prophet-6 Operation Manual 2.1, pages 79-80.
 // Offsets: measured with mapParameters on a Prophet-6 Module, OS 1.7.5. That also
 // corrected three ranges (bend range, FX 1 and FX 2 type); see docs/protocol.md.
 const std::vector<Parameter>& programParameters() {
@@ -72,7 +72,6 @@ const std::vector<Parameter>& programParameters() {
         {121, 0, 255, 50, "fx1_param1", "FX 1 Param 1"},
         {122, 0, 127, 52, "fx1_param2", "FX 1 Param 2"},
         {123, 0, 1, 54, "fx1_sync", "FX 1 Sync"},
-        // Printed as "FX 1 Select" in the manual, a typo.
         {127, 0, 13, 45, "fx2_type", "FX 2 Type"},
         {128, 0, 127, 49, "fx2_mix", "FX 2 Mix"},
         {129, 0, 255, 51, "fx2_param1", "FX 2 Param 1"},
@@ -100,6 +99,20 @@ const std::vector<Parameter>& programParameters() {
         {171, 0, 1, 96, "seq_play_mode", "Sequencer Play Mode"},
     };
     return table;
+}
+
+const std::vector<const char*>& fx1Types() {
+    static const std::vector<const char*> names{"Off", "BBD", "DDL", "CHO", "PH1", "PH2", "PH3", "RIN", "FL1", "FL2"};
+    return names;
+}
+
+const std::vector<const char*>& fx2Types() {
+    static const std::vector<const char*> names = [] {
+        auto all = fx1Types();
+        all.insert(all.end(), {"HAL", "ROO", "PLA", "SPR"});
+        return all;
+    }();
+    return names;
 }
 
 const Parameter* findParameter(int nrpn) {

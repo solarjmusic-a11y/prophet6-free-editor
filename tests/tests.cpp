@@ -177,6 +177,8 @@ static void parameterTable() {
         last = p.nrpn;
     }
     CHECK(findParameter(12) == nullptr);
+    CHECK(static_cast<int>(fx1Types().size()) == findParameter(119)->max + 1);
+    CHECK(static_cast<int>(fx2Types().size()) == findParameter(127)->max + 1);
     CHECK(seqNoteNrpn(0, 0) == 256 && seqVelocityNrpn(0, 0) == 320);
     CHECK(seqNoteNrpn(5, 63) == 959 && seqVelocityNrpn(5, 63) == 1023);
 }
