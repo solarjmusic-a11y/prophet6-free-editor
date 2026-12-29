@@ -1,6 +1,5 @@
 #pragma once
 #include "Controls.h"
-#include <utility>
 #include <vector>
 
 // One tab's worth of controls. Subclasses register their controls with add()
@@ -19,5 +18,5 @@ protected:
 
 private:
     EditCallback edit;
-    std::vector<std::pair<int, Control*>> controls;
+    std::vector<Control*> controls;
 };

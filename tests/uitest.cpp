@@ -43,6 +43,42 @@ static visage::PopupMenuFrame* menuIn(const visage::Frame& window) {
     return nullptr;
 }
 
+// Checks across several sizes that all children stay inside the container and do not overlap.
+static bool fitsWithoutOverlap(visage::Frame& target, const visage::Frame& container,
+                               const std::vector<visage::Frame*>& items) {
+    bool ok = true;
+    for (const auto& [w, h] : {std::pair{140.0f, 600.0f}, {2000.0f, 200.0f}, {1500.0f, 900.0f}, {740.0f, 350.0f}}) {
+        target.setBounds(0, 0, w, h);
+        for (auto* a : items) {
+            ok = ok && a->width() > 0 && a->height() > 0 && a->x() >= 0 && a->y() >= 0 &&
+                 a->right() <= container.width() && a->bottom() <= container.height();
+            for (auto* b : items)
+                ok = ok && (a == b || a->right() <= b->x() || b->right() <= a->x() ||
+                            a->bottom() <= b->y() || b->bottom() <= a->y());
+        }
+    }
+    return ok;
+}
+
+// Changes a control by one step, the way each kind is used.
+static void useControl(Control* c, visage::Frame& window) {
+    const float x = c->width() / 2, y = c->height() * 0.4f;
+    if (dynamic_cast<Knob*>(c)) {
+        auto turn = at(x, y);
+        turn.precise_wheel_delta_y = 1;
+        c->processMouseWheel(turn);
+        return;
+    }
+    c->processMouseDown(at(x, y));
+    if (auto* menu = menuIn(window)) {
+        const auto* p = p6::findParameter(c->nrpn());
+        const int cur = c->shown().value_or(p->min);
+        const int next = cur < p->max ? cur + 1 : p->min;
+        menu->optionSelected(visage::PopupMenu("", next), nullptr);
+        menu->timerCallback(); // closes it
+    }
+}
+
 int main() {
     const visage::Font font(14, visage::fonts::Lato_Regular_ttf);
     std::vector<p6::ParameterChange> edits;
@@ -191,37 +227,14 @@ int main() {
         window.setEventHandler(&focus.handler);
         window.setBounds(0, 0, 740, 350);
         std::vector<Control*> controls;
+        std::vector<visage::Frame*> items;
         for (auto* child : section.children())
-            if (auto* c = dynamic_cast<Control*>(child)) controls.push_back(c);
+            if (auto* c = dynamic_cast<Control*>(child)) { controls.push_back(c); items.push_back(c); }
 
-        bool inside = true, apart = true;
-        for (const auto& [w, h] : {std::pair{140.0f, 600.0f}, {2000.0f, 200.0f}, {1500.0f, 900.0f}, {740.0f, 350.0f}}) {
-            section.setBounds(0, 0, w, h);
-            for (auto* a : controls) {
-                inside = inside && a->width() > 0 && a->height() > 0 && a->x() >= 0 && a->y() >= 0 && a->right() <= section.width() && a->bottom() <= section.height();
-                for (auto* b : controls)
-                    apart = apart && (a == b || a->right() <= b->x() || b->right() <= a->x() || a->bottom() <= b->y() || b->bottom() <= a->y());
-            }
-        }
-        check(inside && apart, "the oscillator controls fit and do not overlap");
+        check(fitsWithoutOverlap(section, section, items), "the oscillator controls fit and do not overlap");
 
-        // Changes each control by one step, the way each kind is used.
-        const auto use = [&](Control* c) {
-            const float x = c->width() / 2, y = c->height() * 0.4f;
-            if (dynamic_cast<Knob*>(c)) {
-                auto turn = at(x, y);
-                turn.precise_wheel_delta_y = 1;
-                c->processMouseWheel(turn);
-                return;
-            }
-            c->processMouseDown(at(x, y));
-            if (auto* menu = menuIn(window)) {
-                menu->optionSelected(visage::PopupMenu("", c->shown().value_or(0) + 1), nullptr);
-                menu->timerCallback(); // closes it
-            }
-        };
         edits.clear();
-        for (auto* c : controls) use(c);
+        for (auto* c : controls) useControl(c, window);
         check(edits.empty(), "no oscillator edits without a sound");
 
         const std::map<std::string, int> values{ // each different where the range allows it
@@ -241,7 +254,7 @@ int main() {
         std::map<int, int> sent;
         for (auto* c : controls) {
             const auto count = edits.size();
-            use(c);
+            useControl(c, window);
             one = one && edits.size() == count + 1;
             if (!edits.empty()) sent[edits.back().nrpn] = edits.back().value;
         }
@@ -265,32 +278,13 @@ int main() {
 
         auto* filter = panel.section(0);
         check(filter != nullptr && panel.tabCount() == 1 && panel.activeTab() == 0, "SoundPanel starts with Filter tab");
-
-        // Layout check across several sizes: all children stay inside and do not overlap.
-        bool inside = true, apart = true;
-        for (const auto& [w, h] : {std::pair{140.0f, 600.0f}, {2000.0f, 200.0f}, {1500.0f, 900.0f}, {740.0f, 351.0f}}) {
-            panel.setBounds(0, 0, w, h);
-            const auto& items = filter->children();
-            for (auto* a : items) {
-                inside = inside && a->width() > 0 && a->height() > 0 && a->x() >= 0 && a->y() >= 0 &&
-                         a->right() <= filter->width() && a->bottom() <= filter->height();
-                for (auto* b : items)
-                    apart = apart && (a == b || a->right() <= b->x() || b->right() <= a->x() ||
-                                      a->bottom() <= b->y() || b->bottom() <= a->y());
-            }
-        }
-        check(inside && apart, "FilterSection controls fit and do not overlap");
+        check(filter && fitsWithoutOverlap(panel, *filter, filter->children()), "FilterSection controls fit and do not overlap");
+        panel.setBounds(0, 0, 740, 351);
 
         const std::pair<int, int> filterValues[] = {
             {45, 120}, {46, 90}, {47, 1}, {48, 1}, {77, 180},
             {49, 60},  {50, 40}, {51, 2}, {52, 0}, {82, 50},
             {78, 30},  {79, 45}, {80, 100}, {81, 55},
-        };
-
-        auto wheelStep = [](Control& c) {
-            auto e = at(c.width() / 2, c.height() / 3);
-            e.precise_wheel_delta_y = 1.0f;
-            c.processMouseWheel(e);
         };
 
         // No sound: nothing can be edited.
@@ -300,8 +294,7 @@ int main() {
             auto* c = filter ? filter->control(nrpn) : nullptr;
             if (!c) { allFound = false; continue; }
             if (c->shown()) noneShown = false;
-            if (dynamic_cast<Knob*>(c)) wheelStep(*c);
-            else c->processMouseDown(at(c->width() / 2, c->height() / 2));
+            useControl(c, window);
         }
         check(allFound, "FilterSection has all 14 controls");
         check(noneShown && edits.empty() && !menuIn(window), "FilterSection: no sound means nothing can be edited");
@@ -321,21 +314,9 @@ int main() {
         for (const auto& [nrpn, val] : filterValues) {
             auto* c = filter->control(nrpn);
             const auto beforeCount = edits.size();
-            int expected = val;
-            if (dynamic_cast<Knob*>(c)) {
-                expected = val + 1;
-                wheelStep(*c);
-            } else if (dynamic_cast<Switch*>(c)) {
-                expected = val ? 0 : 1;
-                c->processMouseDown(at(c->width() / 2, c->height() / 2));
-            } else if (dynamic_cast<Selector*>(c)) {
-                expected = (val + 1) % 3;
-                c->processMouseDown(at(c->width() / 2, c->height() / 2));
-                if (auto* menu = menuIn(window)) {
-                    menu->optionSelected(visage::PopupMenu("", expected), nullptr);
-                    menu->timerCallback();
-                }
-            }
+            const auto* p = p6::findParameter(nrpn);
+            const int expected = p->max == 1 ? (val ? 0 : 1) : (val < p->max ? val + 1 : p->min);
+            useControl(c, window);
             if (edits.size() != beforeCount + 1 || edits.back().nrpn != nrpn || edits.back().value != expected ||
                 c->shown() != expected)
                 allEdited = false;

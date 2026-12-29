@@ -11,6 +11,10 @@ public:
     void resized() override;
 
 private:
+    float padding() const;
+    float bandHeight() const;
+    float titleHeight() const;
+
     const visage::Font font;
     Knob lpCutoff, lpResonance, lpEnvAmount;
     Selector lpKeyboard;

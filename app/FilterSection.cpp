@@ -1,12 +1,6 @@
 #include "FilterSection.h"
 #include <algorithm>
 
-namespace {
-int valueOf(const p6::Program& sound, int nrpn) {
-    return sound.data.at(static_cast<std::size_t>(p6::findParameter(nrpn)->offset));
-}
-} // namespace
-
 FilterSection::FilterSection(const visage::Font& f, EditCallback edit)
     : Section(std::move(edit)), font(f),
       lpCutoff(45, "Frequency", f), lpResonance(46, "Resonance", f), lpEnvAmount(77, "Env Amount", f),
@@ -28,15 +22,17 @@ FilterSection::FilterSection(const visage::Font& f, EditCallback edit)
 void FilterSection::show(const std::optional<p6::Program>& sound) {
     Section::show(sound);
     if (sound)
-        envelope.show(EnvelopeView::Shape{valueOf(*sound, 78), valueOf(*sound, 79), valueOf(*sound, 80), valueOf(*sound, 81)});
+        envelope.show(EnvelopeView::Shape{*attack.shown(), *decay.shown(), *sustain.shown(), *release.shown()});
     else
         envelope.show(std::nullopt);
 }
 
+float FilterSection::padding() const { return std::max(2.0f, std::min(width(), height()) * 0.025f); }
+float FilterSection::bandHeight() const { return (height() - 4 * padding()) / 3; }
+float FilterSection::titleHeight() const { return std::max(12.0f, bandHeight() * 0.18f); }
+
 void FilterSection::draw(visage::Canvas& canvas) {
-    const float pad = std::max(2.0f, std::min(width(), height()) * 0.025f);
-    const float band = (height() - 4 * pad) / 3;
-    const float titleH = std::max(12.0f, band * 0.18f);
+    const float pad = padding(), band = bandHeight(), titleH = titleHeight();
     const auto titleFont = font.withSize(std::max(6.0f, titleH * 0.78f));
     const char* titles[] = {"Low-pass filter", "High-pass filter", "Filter envelope"};
 
@@ -48,9 +44,7 @@ void FilterSection::draw(visage::Canvas& canvas) {
 }
 
 void FilterSection::resized() {
-    const float pad = std::max(2.0f, std::min(width(), height()) * 0.025f);
-    const float band = (height() - 4 * pad) / 3;
-    const float titleH = std::max(12.0f, band * 0.18f);
+    const float pad = padding(), band = bandHeight(), titleH = titleHeight();
     const float ctrlH = std::max(0.0f, band - titleH);
     const float colW = (width() - 7 * pad) / 6;
 
