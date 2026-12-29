@@ -8,6 +8,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 int main() {
 #endif
     SynthTasks tasks(defaultBackupFolder());
+    sayFirstSteps(tasks);
     visage::ApplicationWindow window;
     MainView view(tasks);
     window.addChild(view);

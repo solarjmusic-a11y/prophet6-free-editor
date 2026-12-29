@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
+# Windows: one C++ runtime for everything, built in, so users need not install it.
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "")
 project(prophet6_editor VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -34,4 +37,8 @@ add_test(NAME p6tests COMMAND p6tests)
 option(P6_BUILD_APP "Build the standalone app (downloads libremidi and Visage)" ON)
 if(P6_BUILD_APP)
   add_subdirectory(app)
+  option(P6_BUILD_PLUGINS "Build the plugins (also downloads CLAP and the VST3 and AudioUnit SDKs)" ON)
+  if(P6_BUILD_PLUGINS)
+    add_subdirectory(plugin)
+  endif()
 endif()

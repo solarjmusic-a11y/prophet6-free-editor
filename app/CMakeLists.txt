@@ -16,13 +16,14 @@ FetchContent_Declare(libremidi URL https://github.com/celtera/libremidi/archive/
 FetchContent_Declare(visage URL https://github.com/VitalAudio/visage/archive/${VISAGE_COMMIT}.tar.gz)
 FetchContent_MakeAvailable(libremidi visage)
 
-# Everything except the window, shared by the app, the tests and later the plugins.
-add_library(p6app STATIC SynthConnection.cpp SynthTasks.cpp)
+# Everything except the window, shared by the app, the plugins and the tests.
+add_library(p6app STATIC NotePlayer.cpp SynthConnection.cpp SynthTasks.cpp)
 target_compile_features(p6app PUBLIC cxx_std_20)
 target_include_directories(p6app PUBLIC .)
 target_link_libraries(p6app PUBLIC p6core libremidi::libremidi)
 if(WIN32)
   target_compile_definitions(p6app PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+  target_link_libraries(p6app PUBLIC winmm)
 endif()
 
 add_library(p6ui STATIC Controls.cpp SoundPanel.cpp MainView.cpp)

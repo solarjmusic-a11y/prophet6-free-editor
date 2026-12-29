@@ -8,7 +8,7 @@
 
 // Owns the worker thread, the only one that talks to the synth. It runs one long
 // job at a time, and between jobs keeps the current sound in step with the synth.
-// The window polls state(), sound() and takeLog(), so nothing here needs to know
+// The window polls state(), sound() and logSince(), so nothing here needs to know
 // about the user interface.
 class SynthTasks {
 public:
@@ -32,9 +32,13 @@ public:
     bool edit(p6::ParameterChange change);
     std::optional<p6::Program> sound() const; // empty until it has been read
 
+    // Notes and playing controllers, passed on at once from any thread, even while a job runs.
+    void play(const std::array<std::uint8_t, 3>& message) { link.play(message); }
+
     State state() const;
+    std::pair<std::string, std::string> ports() const; // input and output of the last connect()
     void say(const std::string& line);
-    std::vector<std::string> takeLog();
+    std::vector<std::string> logSince(std::size_t& seen) const; // the lines after the first `seen`, which it updates
 
 private:
     using Clock = std::chrono::steady_clock;
@@ -63,6 +67,7 @@ private:
     bool woken = false, quit = false;
     std::function<void()> pending; // the job to run next
     State current;
+    std::pair<std::string, std::string> chosenPorts;
     p6::LiveSync sync;
     int changesSeen = 0; // made on the synth
     Clock::time_point lastChange;

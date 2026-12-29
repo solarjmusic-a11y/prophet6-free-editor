@@ -73,13 +73,23 @@ void SynthTasks::say(const std::string& line) {
     log.push_back(line);
 }
 
-std::vector<std::string> SynthTasks::takeLog() {
+std::vector<std::string> SynthTasks::logSince(std::size_t& seen) const {
     const std::lock_guard lock(mutex);
-    return std::exchange(log, {});
+    const auto from = log.begin() + static_cast<std::ptrdiff_t>(std::min(seen, log.size()));
+    seen = log.size();
+    return {from, log.end()};
+}
+
+std::pair<std::string, std::string> SynthTasks::ports() const {
+    const std::lock_guard lock(mutex);
+    return chosenPorts;
 }
 
 bool SynthTasks::connect(const std::string& input, const std::string& output) {
-    return start([](const State&) { return true; }, [=, this] { connectJob(input, output); });
+    if (!start([](const State&) { return true; }, [=, this] { connectJob(input, output); })) return false;
+    const std::lock_guard lock(mutex); // now rather than in the job, as a project may be saved right away
+    chosenPorts = {input, output};
+    return true;
 }
 bool SynthTasks::backUp() {
     return start([](const State& s) { return s.connected; }, [this] { backUpJob(); });

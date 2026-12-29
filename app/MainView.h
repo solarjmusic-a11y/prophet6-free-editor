@@ -12,6 +12,8 @@ private:
     double value = 0;
 };
 
+void sayFirstSteps(SynthTasks& tasks); // once, before the first window opens
+
 // The contents of the window. It checks the tasks about 30 times a second instead of
 // being called from the worker thread.
 class MainView : public visage::Frame {
@@ -38,6 +40,7 @@ private:
     SoundPanel panel;
     visage::TextEditor logView;
     std::string logText, soundText;
+    std::size_t logSeen = 0;
     std::optional<p6::Program> sound;
     PortNames ports;
     std::string input, output;
