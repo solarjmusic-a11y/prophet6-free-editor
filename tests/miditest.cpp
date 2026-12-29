@@ -239,10 +239,45 @@ static void lostReplies() {
     check(s.link.requestEditBuffer().has_value() && s.link.timesReopened() == 1, "recovers by reopening the ports");
 }
 
+// Someone changes the MIDI channel on the synth while we are connected.
+static void newChannel() {
+    LiveSession s;
+    auto& tasks = s.tasks;
+    s.device.synth.channel = 1;
+    s.connect();
+    const auto last = [&] { const std::lock_guard lock(s.device.mutex); return s.device.played.empty() ? p6::Bytes{} : s.device.played.back(); };
+    tasks.play({0x90, 60, 100});
+    check(soon([&] { return last() == p6::Bytes{0x91, 60, 100}; }), "a note on the first channel");
+
+    s.device.setChannel(4, true);
+    check(soon([&] { tasks.play({0x90, 61, 100}); return last() == p6::Bytes{0x94, 61, 100}; }), "a reported new channel is followed");
+    check(soon([&] { return s.name() == "Program 0"; }) && tasks.edit({45, 70}) && soon([&] { return s.device.value(45) == 70; }), "  edits reach it");
+
+    s.device.setChannel(8, false);
+    std::this_thread::sleep_for(1500ms);
+    s.device.turnKnob({46, 30});
+    check(soon([&] { return s.shown(46) == 30; }), "one not reported is found with the next knob, which counts");
+    tasks.play({0x90, 62, 100});
+    check(soon([&] { return last() == p6::Bytes{0x98, 62, 100}; }), "  notes reach it");
+    std::size_t seen = 0;
+    int told = 0;
+    for (const auto& line : tasks.logSince(seen)) told += line.find("MIDI channel is now") != std::string::npos ? 1 : 0;
+    check(told == 2, "  and each change is explained once");
+
+    std::this_thread::sleep_for(1500ms);
+    const int before = s.device.received;
+    for (int i = 0; i < 30; ++i) {
+        s.device.sendInterleaved(2, {45, i}, 3, {46, i}); // another device behind the synth
+        std::this_thread::sleep_for(50ms);
+    }
+    std::this_thread::sleep_for(1s);
+    check(s.device.received - before >= 1 && s.device.received - before <= 2 && s.shown(45) == 70, "strangers are asked about once each at most, and ignored");
+}
+
 // Runs the named parts, or all of them. They are independent, so they can run at the same time.
 int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, std::function<void()>>> parts = {
-        {"live", liveSync}, {"dumps", missingDumps}, {"lost", lostConnection}, {"channels", [] { channels(5); channels(127); }},
+        {"live", liveSync}, {"dumps", missingDumps}, {"lost", lostConnection}, {"channels", [] { channels(5); channels(127); }}, {"newchannel", newChannel},
         {"jobs", jobs}, {"mapping", mapping}, {"replies", lostReplies}};
     const std::vector<std::string> wanted(argv + 1, argv + argc);
     std::size_t ran = 0;

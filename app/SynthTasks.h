@@ -50,6 +50,7 @@ private:
     void followSynth(); // one short step; sets nextStep
     Clock::time_point quietSince() const;
     void readSound(int seen);
+    void checkChannel();
     void connectionLost();
     void setConnected(bool connected);
     void connectJob(const std::string& input, const std::string& output);
@@ -70,13 +71,14 @@ private:
     std::pair<std::string, std::string> chosenPorts;
     p6::LiveSync sync;
     int changesSeen = 0; // made on the synth
+    bool channelDoubtful = false;
     Clock::time_point lastChange;
     std::vector<std::string> log;
 
     // Used by the worker only. The link is destroyed before the group above, which it calls into.
     enum class Live { Off, On, Lost } live = Live::Off;
     bool dumpsMissing = false; // the synth answers, but does not send its sound
-    Clock::time_point nextStep, nextSend, nextRead, nextPortCheck, quietAfter;
+    Clock::time_point nextStep, nextSend, nextRead, nextPortCheck, nextChannelCheck, quietAfter;
     SynthConnection link;
 
     std::thread worker; // last, so it starts when everything else exists

@@ -49,6 +49,7 @@ std::string SynthConnection::open(const std::string& input, const std::string& o
         channel = 0;
     }
     listenTo = 0;
+    strangers = doubted = 0;
     needsSync = false;
     reopened = 0;
     return openPorts();
@@ -101,10 +102,27 @@ std::optional<p6::Message> SynthConnection::identify() {
         const bool one = m->channel >= 0 && m->channel < 16;
         listenTo = one ? m->channel : -1;
         const std::lock_guard lock(outMutex);
+        if (known && channel != (one ? m->channel : 0)) {
+            releaseHeld(); // on the old channel
+            held.reset();
+            pedal = false;
+        }
         channel = one ? m->channel : 0;
         known = true;
     }
     return m;
+}
+
+bool SynthConnection::channelChanged() {
+    const int before = listenTo;
+    const unsigned heard = doubted.exchange(0);
+    if (!identify()) return false;
+    if (listenTo == before) {
+        strangers |= heard; // so they are not asked about again
+        return false;
+    }
+    strangers = 0;
+    return true;
 }
 
 std::optional<p6::Bytes> SynthConnection::requestGlobals() {
@@ -211,8 +229,12 @@ void SynthConnection::sendNow(const p6::Bytes& message) {
 void SynthConnection::received(const libremidi::message& m) {
     if (m.bytes.empty()) return;
     const int kind = m.bytes[0] & 0xF0, from = m.bytes[0] & 0x0F;
+    if (kind != 0xF0 && listenTo >= 0 && listenTo != from) {
+        const unsigned bit = 1u << from;
+        if ((strangers & bit) == 0 && (doubted.fetch_or(bit) & bit) == 0 && notify) notify({.channelDoubtful = true});
+        return;
+    }
     if (kind == 0xB0 || kind == 0xC0) {
-        if (listenTo >= 0 && listenTo != from) return;
         auto& decoder = decoders[static_cast<std::size_t>(from)];
         SynthEvent event;
         if (kind == 0xC0) {
@@ -222,6 +244,7 @@ void SynthConnection::received(const libremidi::message& m) {
             const auto change = decoder.process({m.bytes[1], m.bytes[2]});
             if (!change) return;
             event.change = *change;
+            event.channelDoubtful = change->nrpn == p6::kMidiChannelNrpn;
         }
         if (notify) notify(event);
         return;
