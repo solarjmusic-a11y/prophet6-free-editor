@@ -15,6 +15,7 @@ class SynthTasks {
 public:
     struct State {
         bool busy = false, connected = false, backedUp = false;
+        bool canAudition = false;
         bool auditioning = false; // endAudition() can put the sound from before back
         double progress = 0;
     };
@@ -56,7 +57,8 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
 
-    bool start(bool (*allowed)(const State&), std::function<void()> job);
+    bool start(const std::function<bool(const State&)>& allowed, std::function<void()> job);
+    bool auditionPossible() const;
     void run();
     void synthChanged(const SynthEvent& event); // called on the MIDI thread
     void runJob(const std::function<void()>& work);
@@ -70,6 +72,7 @@ private:
     void backUpJob();
     void mapJob();
     void auditionJob(const p6::Program& program);
+    bool keepSound();
     void endAuditionJob();
     void forgetAudition();
     p6::Progress progress();

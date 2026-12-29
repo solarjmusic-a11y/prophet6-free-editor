@@ -286,7 +286,8 @@ int main() {
         view.refresh();
         check(view.status() == "1000 of 1000 programs", "the newest backup is opened");
         auto& list = view.programs();
-        const float row = 22, column = (740 - 14) / 4.0f; // four columns fit
+        check(list.scrollableHeight() == 250 * 22, "all of it can be scrolled to");
+        const float row = 22, column = (740 - 20) / 4.0f; // four columns fit
         list.processMouseDown(at(column * 1.5f, row * 2.5f, 1));
         check(list.selected() && list.selected()->program.name() == "New 9", "a click selects");
         list.processMouseDown(at(column * 1.5f, row * 2.5f, 2));
@@ -312,6 +313,12 @@ int main() {
         check(list.selected()->program.name() == "New 99", "clicks go to what was found");
         list.processMouseDown(at(5, row * 5));
         check(list.selected()->program.name() == "New 99", "a click below the list changes nothing");
+        view.search().setText("new 1");
+        view.search().onTextChange().callback();
+        list.setYPosition(row * 10);
+        view.search().setText("new");
+        view.search().onTextChange().callback();
+        check(list.yPosition() == 0, "a new search starts at the top");
         view.search().setText("nothing");
         view.search().onTextChange().callback();
         check(!list.selected(), "a selection that is not found is gone");

@@ -315,9 +315,11 @@ static void audition() {
 
     s.device.turnKnob({47, 1});
     check(soon([&] { return s.shown(47) == 1; }), "an unsaved change on the synth");
+    { const std::lock_guard lock(s.device.mutex); s.device.synth.editBuffer.data[600] = 77; } // a sequencer step, not reported
     tasks.edit({46, 44});
-    const auto mine = tasks.sound(); // the edit has not been sent yet
-    check(tasks.audition(other), "audition");
+    auto mine = tasks.sound(); // the edit has not been sent yet
+    if (mine) mine->data[600] = 77;
+    check(tasks.state().canAudition && tasks.audition(other), "audition");
     wait(tasks);
     check(soon([&] { return playing() == other && s.name() == "Other"; }) && tasks.state().auditioning, "the program plays, and shows here");
     check(tasks.edit({45, 9}) && soon([&] { return s.device.value(45) == 9; }), "and can be edited");
@@ -328,7 +330,7 @@ static void audition() {
     check(soon([&] { return playing() == third; }), "plays too");
     check(tasks.endAudition(), "back");
     wait(tasks);
-    check(mine && playing() == *mine && !tasks.state().auditioning, "the first sound is back, with both unsaved changes");
+    check(mine && playing() == *mine && !tasks.state().auditioning, "the first sound is back, with every unsaved change");
     check(!tasks.endAudition(), "which happens once");
     check(allStored() == stored, "no stored program was changed");
 
@@ -337,17 +339,25 @@ static void audition() {
     wait(tasks);
     s.device.choose(7);
     check(soon([&] { return !tasks.state().auditioning; }), "choosing a program on the synth ends the audition");
-    check(!tasks.audition(other), "and there is nothing to keep until that one is read");
+    check(!tasks.state().canAudition && !tasks.audition(other), "and there is nothing to keep until that one is read");
     check(soon([&] { return s.name() == "Program 7"; }), "it is read");
 
+    const auto setDumps = [&](bool on) { const std::lock_guard lock(s.device.mutex); s.device.synth.sendsDumps = on; };
+    setDumps(false);
     tasks.audition(other);
     wait(tasks);
-    check(soon([&] { return s.name() == "Other"; }), "an audition during a silent spell");
-    { const std::lock_guard lock(s.device.mutex); s.device.synth.sendsDumps = false; }
+    check(!tasks.state().auditioning && playing().name() == "Program 7", "a sound that cannot be read is not replaced");
+    setDumps(true);
+    check(soon([&] { return s.name() == "Program 7"; }, 15s), "it is read again");
+    tasks.audition(other);
+    wait(tasks);
+    check(soon([&] { return s.name() == "Other"; }), "now it can be");
+    setDumps(false);
     tasks.endAudition();
     wait(tasks);
     check(tasks.state().auditioning, "an unconfirmed return can be tried again");
-    { const std::lock_guard lock(s.device.mutex); s.device.synth.sendsDumps = true; }
+    setDumps(true);
+    { const std::lock_guard lock(s.device.mutex); s.device.synth.editBuffer = other; } // as if the first try got lost
     tasks.endAudition();
     wait(tasks);
     check(!tasks.state().auditioning && playing().name() == "Program 7", "and then works");

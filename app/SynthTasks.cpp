@@ -62,7 +62,9 @@ SynthTasks::~SynthTasks() {
 
 SynthTasks::State SynthTasks::state() const {
     const std::lock_guard lock(mutex);
-    return current;
+    auto s = current;
+    s.canAudition = auditionPossible();
+    return s;
 }
 
 void SynthTasks::say(const std::string& line) {
@@ -103,17 +105,16 @@ bool SynthTasks::mapParameters() {
 }
 
 bool SynthTasks::audition(const p6::Program& program) {
-    {
-        const std::lock_guard lock(mutex);
-        if (!soundBefore && !sync.sound()) return false; // there would be nothing to put back
-    }
-    return start([](const State& s) { return s.connected; }, [this, program] { auditionJob(program); });
+    return start([this](const State&) { return auditionPossible(); }, [this, program] { auditionJob(program); });
 }
 bool SynthTasks::endAudition() {
     return start([](const State& s) { return s.connected && s.auditioning; }, [this] { endAuditionJob(); });
 }
 
-bool SynthTasks::start(bool (*allowed)(const State&), std::function<void()> job) {
+// Call with the mutex locked. Without a sound, there would be nothing to put back.
+bool SynthTasks::auditionPossible() const { return current.connected && !current.busy && (soundBefore || sync.sound()); }
+
+bool SynthTasks::start(const std::function<bool(const State&)>& allowed, std::function<void()> job) {
     {
         const std::lock_guard lock(mutex);
         if (current.busy || !allowed(current)) return false;
@@ -354,13 +355,30 @@ void SynthTasks::backUpJob() {
 }
 
 void SynthTasks::auditionJob(const p6::Program& program) {
-    {
-        const std::lock_guard lock(mutex);
-        if (!soundBefore) soundBefore = sync.sound(); // with the changes made since it was read
-        if (!soundBefore) return;                     // another program was chosen on the synth just now
-        current.auditioning = true;
-    }
+    if (!state().auditioning && !keepSound()) return;
     link.sendEditBuffer(program);
+}
+
+// Reads the sound from the synth, because our copy lacks what the synth does not
+// tell us, such as new sequencer steps.
+bool SynthTasks::keepSound() {
+    for (int round = 0; round < 2; ++round) { // the second one repeats the edits, as followSynth() would
+        const auto next = [this] { const std::lock_guard lock(mutex); return sync.takeNext(); };
+        while (const auto change = next()) link.setParameter(*change);
+        const std::lock_guard lock(mutex);
+        sync.settle();
+    }
+    std::optional<p6::Program> sound;
+    for (int attempt = 0; attempt < 3 && !sound; ++attempt) sound = link.requestEditBuffer();
+    if (!sound) {
+        say("The synth did not send its current sound, so nothing was auditioned.");
+        return false;
+    }
+    const std::lock_guard lock(mutex);
+    if (!sync.sound()) return false; // another program was chosen on the synth just now
+    soundBefore = std::move(sound);
+    current.auditioning = true;
+    return true;
 }
 
 void SynthTasks::endAuditionJob() {

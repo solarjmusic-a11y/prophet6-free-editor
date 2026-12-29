@@ -108,7 +108,7 @@ void MainView::update() {
     enable(backUpButton, !s.busy && s.connected);
     enable(mapButton, !s.busy && s.connected && s.backedUp);
     enable(cancelButton, s.busy);
-    library.allow(s.connected && !s.busy, s.connected && !s.busy && s.auditioning);
+    library.allow(s.canAudition, s.connected && !s.busy && s.auditioning);
     if (std::exchange(wasBusy, s.busy) && !s.busy && library.isVisible()) library.refresh(); // there may be a new backup
     progressBar.set(s.progress);
     if (const char* clock = tasks.clock().isOn() ? "Clock: on" : "Clock: off"; clockText != clock) clockButton.setText(clockText = clock);

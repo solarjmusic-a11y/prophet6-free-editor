@@ -6,7 +6,7 @@
 #include <iterator>
 
 namespace {
-constexpr float kRow = 22, kColumn = 175, kLine = 30, kGap = 10, kScrollBar = 14;
+constexpr float kRow = 22, kColumn = 175, kLine = 30, kGap = 10, kScrollBar = 20;
 constexpr std::uintmax_t kLargestFile = 32 * 1024 * 1024; // a full backup is 1.2 MB
 
 void enable(visage::UiButton& button, bool on) {
@@ -65,7 +65,8 @@ void ProgramList::mouseDown(const visage::MouseEvent& e) {
     const auto index = static_cast<std::size_t>((e.position.y + yPosition()) / kRow) * static_cast<std::size_t>(columns())
                        + static_cast<std::size_t>(column);
     if (column >= columns() || index >= entries.size()) return;
-    const bool again = std::exchange(selection, entries[index]) == selection;
+    const bool again = selection == entries[index];
+    selection = entries[index];
     if (onSelect) onSelect();
     redraw();
     if (again && e.repeatClickCount() == 2 && onChoose) onChoose();
