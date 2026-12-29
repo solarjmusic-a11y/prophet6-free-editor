@@ -1,0 +1,22 @@
+#pragma once
+#include "Controls.h"
+#include <vector>
+
+// One tab's worth of controls. Subclasses register their controls with add()
+// and arrange them in resized().
+class Section : public visage::Frame {
+public:
+    using EditCallback = std::function<bool(p6::ParameterChange)>;
+
+    explicit Section(EditCallback edit);
+
+    virtual void show(const std::optional<p6::Program>& sound);
+    Control* control(int nrpn) const;
+
+protected:
+    void add(Control& control);
+
+private:
+    EditCallback edit;
+    std::vector<Control*> controls;
+};

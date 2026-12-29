@@ -5,7 +5,7 @@ Formats: VST3, AU (macOS), CLAP and standalone.
 
 **Status: early development.** The standalone app can connect to a synth, back up all programs and find where each
 parameter is stored. It also follows the current sound live and has
-the first controls to edit it: the low-pass filter and its envelope. The plugin versions are new and have not been tried in a DAW yet.
+the first controls to edit it: the low-pass and high-pass filters and their envelope. The plugin versions are new and have not been tried in a DAW yet.
 Connecting, backing up and following changes made on the synth work on a real synth. Editing from the app is not checked on one yet.
 
 Drag a knob up or right, with Shift for fine steps. The mouse wheel moves one step, a double-click resets,
