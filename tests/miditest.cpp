@@ -131,10 +131,8 @@ static void liveSync() {
     check(shown(45) == 160 && soon([&] { return s.device.value(45) == 160; }), "a fast move ends on the right value");
 
     s.device.choose(7);
-    check(soon([&] {
-        if (tasks.sound() && name() == "Program 0") tasks.edit({45, 160}); // still moving a control on screen
-        return name() == "Program 7";
-    }), "program change on the synth is followed");
+    check(soon([&] { return !tasks.sound(); }) && !tasks.edit({45, 160}), "no edits until the new sound is read");
+    check(soon([&] { return name() == "Program 7"; }), "program change on the synth is followed");
     check(s.device.value(45) == 0, "edits of the old program did not reach the new one");
 
     tasks.edit({48, 1});

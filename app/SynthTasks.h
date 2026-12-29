@@ -45,7 +45,7 @@ private:
     void runJob(const std::function<void()>& work);
     void followSynth(); // one short step; sets nextStep
     Clock::time_point nextRead() const;
-    void readSound();
+    void readSound(int seen);
     bool stillThere();
     void connectionLost();
     void setConnected(bool connected);

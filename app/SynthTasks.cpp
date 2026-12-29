@@ -183,29 +183,31 @@ void SynthTasks::followSynth() {
         nextSend = Clock::now() + kSendSpacing;
         readAfter = Clock::now() + kQuiet;
     }
-    if (Clock::now() >= nextRead()) readSound();
+    bool readNow = false;
+    int seen = 0;
+    {
+        const std::lock_guard lock(mutex);
+        readNow = Clock::now() >= nextRead();
+        seen = changesSeen;
+    }
+    if (readNow) readSound(seen);
     else if (Clock::now() >= lastAnswer + kCheckInterval && !stillThere()) connectionLost();
     if (live == Live::Lost) return;
 
-    nextStep = std::min(nextRead(), lastAnswer + kCheckInterval);
     const std::lock_guard lock(mutex);
+    nextStep = std::min(nextRead(), lastAnswer + kCheckInterval);
     if (sync.hasNext()) nextStep = std::min(nextStep, nextSend);
 }
 
-// Once both sides have been quiet for a moment.
+// Once both sides have been quiet for a moment. Call with the mutex locked.
 SynthTasks::Clock::time_point SynthTasks::nextRead() const {
-    const std::lock_guard lock(mutex);
     if (!sync.needsRead()) return Clock::time_point::max();
     return std::max({readAfter, nextSend, lastChange + kQuiet});
 }
 
-void SynthTasks::readSound() {
+// seen: the value of changesSeen when we decided to read.
+void SynthTasks::readSound(int seen) {
     const int reopened = link.timesReopened();
-    int seen = 0;
-    {
-        const std::lock_guard lock(mutex);
-        seen = changesSeen;
-    }
     auto program = link.requestEditBuffer();
     if (!program) program = link.requestEditBuffer(); // the second try also reopens the ports if needed
     if (!program) return connectionLost();
