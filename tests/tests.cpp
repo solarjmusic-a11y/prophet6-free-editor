@@ -298,7 +298,7 @@ static void liveEdits() {
     const auto a = s.takeNext(), b = s.takeNext();
     CHECK(a && a->nrpn == 45 && a->value == 100); // one message with the last value
     CHECK(b && b->nrpn == 46 && b->value == 7);
-    CHECK(!s.takeNext() && s.needsRead());
+    CHECK(!s.takeNext() && !s.needsRead()); // an edit never makes us ask the synth
     s.reset();
     CHECK(!s.sound() && !s.needsRead());
 }
@@ -328,40 +328,38 @@ static void liveSynthChanges() {
     s.receive({1030, 3}); // a global
     CHECK(!s.needsRead());
     s.receive({seqNoteNrpn(0, 0), 60});
-    CHECK(s.needsRead());
+    CHECK(!s.needsRead());
 }
 
-static void liveConfirmation() {
+static void liveSettling() {
     LiveSync s;
     s.load(Program{});
-    s.edit({45, 60}); s.takeNext();
-    s.edit({46, 8}); // made while the sound is being read
-    CHECK(s.load(Program{}).empty());
-    CHECK(stored(*s.sound(), 45) == 60 && stored(*s.sound(), 46) == 8); // nothing jumps back
-    const auto a = s.takeNext(), b = s.takeNext();
-    CHECK(a && b && !s.takeNext());
-
-    Program took46;
-    took46.data[static_cast<std::size_t>(findParameter(46)->offset)] = 8;
-    CHECK(s.load(took46) == std::vector<int>{45}); // lost twice: report it and show the truth
-    CHECK(*s.sound() == took46 && !s.hasNext() && !s.needsRead());
-}
-
-static void liveWithoutDumps() {
-    LiveSync s;
-    s.load(Program{});
+    s.settle();
+    CHECK(s.settled() && !s.hasNext()); // nothing to repeat
     s.edit({45, 33}); s.takeNext(); s.edit({45, 66}); s.takeNext();
-    s.edit({46, 5});
-    s.stopWaitingForConfirmation();
-    CHECK(s.needsRead() && s.hasNext()); // the edit not sent yet is kept
+    CHECK(!s.settled());
+    s.settle();
+    const auto again = s.takeNext();
+    CHECK(again && again->nrpn == 45 && again->value == 66 && !s.hasNext()); // the last value once more
+    s.receive({45, 33}); // a late echo
+    CHECK(stored(*s.sound(), 45) == 66 && !s.settled());
+    s.settle();
+    CHECK(s.settled() && !s.hasNext()); // and never again
     s.receive({45, 33}); // much later, on the synth: not an echo any more
     CHECK(stored(*s.sound(), 45) == 33);
-    s.takeNext();
-    s.stopWaitingForConfirmation();
-    Program now; // Param Xmit is off, so nobody told us about 46
-    now.data[static_cast<std::size_t>(findParameter(45)->offset)] = 33;
-    now.data[static_cast<std::size_t>(findParameter(46)->offset)] = 9;
-    CHECK(s.load(now).empty() && *s.sound() == now && !s.hasNext()); // the synth's values win
+
+    s.edit({46, 1}); s.takeNext(); s.settle(); s.takeNext();
+    s.edit({46, 2}); s.takeNext(); // changed again after the repeat
+    s.settle();
+    const auto newer = s.takeNext();
+    CHECK(newer && newer->value == 2);
+
+    s.edit({45, 60}); s.takeNext();
+    s.edit({47, 1}); // not sent yet when a sound arrives
+    Program now;
+    now.data[static_cast<std::size_t>(findParameter(45)->offset)] = 9;
+    s.load(now);
+    CHECK(stored(*s.sound(), 45) == 9 && stored(*s.sound(), 47) == 1 && s.hasNext());
 }
 
 // Both sides change things at random, messages get lost, programs change. In the
@@ -399,11 +397,12 @@ static void liveRandom() {
             }
         }
         lossy = false;
-        for (int i = 0; i < 3; ++i) {
+        if (s.needsRead()) s.load(synth.editBuffer);
+        for (int i = 0; i < 2; ++i) {
             while (s.hasNext()) send();
-            s.load(synth.editBuffer);
+            s.settle(); // repeats what was lost
         }
-        CHECK(*s.sound() == synth.editBuffer && !s.hasNext() && !s.needsRead());
+        CHECK(*s.sound() == synth.editBuffer && s.settled() && !s.hasNext() && !s.needsRead());
     }
 }
 
@@ -444,7 +443,7 @@ int main() {
         {"mapper reports problems", mapperReportsProblems},
         {"mapper cancel", mapperCancel}, {"backup", backup},
         {"live edits", liveEdits}, {"live synth changes", liveSynthChanges},
-        {"live confirmation", liveConfirmation}, {"live without dumps", liveWithoutDumps}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
+        {"live settling", liveSettling}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

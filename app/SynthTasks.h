@@ -44,9 +44,8 @@ private:
     void synthChanged(const SynthEvent& event); // called on the MIDI thread
     void runJob(const std::function<void()>& work);
     void followSynth(); // one short step; sets nextStep
-    Clock::time_point nextRead() const;
+    Clock::time_point quietSince() const;
     void readSound(int seen);
-    bool stillThere();
     void connectionLost();
     void setConnected(bool connected);
     void connectJob(const std::string& input, const std::string& output);
@@ -72,7 +71,7 @@ private:
     // Used by the worker only. The link is destroyed before the group above, which it calls into.
     enum class Live { Off, On, Lost } live = Live::Off;
     bool dumpsMissing = false; // the synth answers, but does not send its sound
-    Clock::time_point nextStep, nextSend, readAfter, lastAnswer, dumpRetryAt;
+    Clock::time_point nextStep, nextSend, nextRead, nextPortCheck, quietAfter;
     SynthConnection link;
 
     std::thread worker; // last, so it starts when everything else exists

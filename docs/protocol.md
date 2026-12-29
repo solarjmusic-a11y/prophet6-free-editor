@@ -37,18 +37,27 @@ A program using only CoreMIDI shows the same thing, with any MIDI library. Recon
 - **Asking for a stored program also selects it.** The edit buffer is replaced, so unsaved edits are lost. `backupPrograms` reads the
   current sound first and puts it back.
 - **Sometimes the module answers inquiries but sends no dumps at all**, neither edit buffer, globals nor programs, for minutes, and then
-  works again without having been switched off. Seen twice while Ableton Live was open. The cause is not known. We suspect that it
-  happens while the module receives MIDI clock. Another possible cause is a MIDI SysEx setting other than USB.
+  works again without having been switched off. Seen only while Ableton Live was open with Track and Sync enabled for the synth's input
+  and output. In the same sessions a note got stuck, the filter cutoff stayed at 0 and values jumped. With the synth's input disabled in
+  Live, and only Track enabled for its output, the user reported a stable synth. The likely cause is a MIDI loop, clock, or
+  both; we have not separated them. A MIDI SysEx setting other than USB also stops dumps.
 
-## Live sync: assumptions
+## Live sync
 
-These have only been tried with the simulated synth. The code is written so that a wrong guess shows up as a second read, not as a wrong sound.
+While nobody changes anything, the editor sends nothing to the synth. It only looks at the computer's list of ports.
+
+- The sound is read after connecting, after a program change, and after a backup or mapping. It is not read after an edit.
+- An edit is four separate messages, and losing one can leave a parameter at 0. The last value is therefore sent once more
+  after 0.3 s without changes. An edit that the synth ignores or loses twice is not noticed.
+- A synth switched off behind a MIDI interface is noticed only at the next read, because the interface's port stays.
+
+Assumptions, not all confirmed on a real synth:
 
 - Knobs send complete NRPN messages when Param Xmit is NR. Param Xmit appears to be byte 5 of the globals dump, with the same values as Param Rcv.
 - Choosing a program sends a program change (manual, Appendix C), and the edit buffer holds the new sound within 0.3 s.
-- 10 ms between parameter changes is slow enough. Edits are confirmed by reading the edit buffer, and sent once more if missing.
+- 20 ms between parameter changes is slow enough. Mapping a real synth worked at this pace.
 - We do not know whether the synth echoes the NRPNs it receives. Echoes are ignored.
-  If it does not, a knob turned back to a value we sent less than about 0.3 s earlier is mistaken for one.
+  If it does not, a knob turned back to a value we sent less than about 0.6 s earlier is mistaken for one, and our value is sent again.
 
 ## Unknown
 

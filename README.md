@@ -11,6 +11,18 @@ Connecting, backing up and following changes made on the synth work on a real sy
 Drag a knob up or right, with Shift for fine steps. The mouse wheel moves one step, a double-click resets,
 and a click on the number lets you type a value.
 
+## Using it next to Ableton Live
+
+Live must not send the synth's own messages or clock back to it. In Live's MIDI settings:
+
+| Prophet-6 port | Track | Sync | Remote |
+|---|---|---|---|
+| Input | off | off | off |
+| Output | on | off | off |
+
+Track on the output lets a MIDI track play the synth. Close other Prophet-6 editors.
+On Windows, a MIDI port can often be used by only one program at a time, so Live and the editor may not be able to share it.
+
 ## Build and test
 
 You need CMake 3.22 or newer and a C++17 compiler. The first run downloads the libraries below.
@@ -20,7 +32,7 @@ Add `-DP6_BUILD_APP=OFF` to build only the protocol library and its tests.
 ```
 cmake -S . -B build
 cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+ctest --test-dir build -C Release --parallel 4 --output-on-failure
 ```
 
 `p6info file.syx` lists the programs in a Prophet-6 SysEx file and checks it for damage.
