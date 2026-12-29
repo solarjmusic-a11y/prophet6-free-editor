@@ -1,6 +1,12 @@
 #include "FilterSection.h"
 #include <algorithm>
 
+namespace {
+int valueOf(const p6::Program& sound, int nrpn) {
+    return sound.data.at(static_cast<std::size_t>(p6::findParameter(nrpn)->offset));
+}
+} // namespace
+
 FilterSection::FilterSection(const visage::Font& f, EditCallback edit)
     : Section(std::move(edit)), font(f),
       lpCutoff(45, "Frequency", f), lpResonance(46, "Resonance", f), lpEnvAmount(77, "Env Amount", f),
@@ -28,7 +34,7 @@ void FilterSection::show(const std::optional<p6::Program>& sound) {
 }
 
 void FilterSection::draw(visage::Canvas& canvas) {
-    const float pad = std::max(6.0f, height() * 0.025f);
+    const float pad = std::max(2.0f, std::min(width(), height()) * 0.025f);
     const float band = (height() - 4 * pad) / 3;
     const float titleH = std::max(12.0f, band * 0.18f);
     const auto titleFont = font.withSize(std::max(6.0f, titleH * 0.78f));
@@ -42,7 +48,7 @@ void FilterSection::draw(visage::Canvas& canvas) {
 }
 
 void FilterSection::resized() {
-    const float pad = std::max(6.0f, height() * 0.025f);
+    const float pad = std::max(2.0f, std::min(width(), height()) * 0.025f);
     const float band = (height() - 4 * pad) / 3;
     const float titleH = std::max(12.0f, band * 0.18f);
     const float ctrlH = std::max(0.0f, band - titleH);

@@ -16,7 +16,6 @@ public:
 
 protected:
     void add(Control& control);
-    static int valueOf(const p6::Program& sound, int nrpn);
 
 private:
     EditCallback edit;
