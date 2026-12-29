@@ -17,6 +17,7 @@ public:
         bool busy = false, connected = false, backedUp = false;
         bool canAudition = false;
         std::optional<p6::Slot> slot; // on the synth's display, if known
+        int timesChosen = 0; // programs, on the synth
         double progress = 0;
     };
 
@@ -91,8 +92,8 @@ private:
     void mapJob();
     void auditionJob(const p6::Program& program, std::optional<p6::Slot> slot);
     void goBackJob(std::optional<p6::Slot> slot);
-    std::optional<p6::Program> readBeforeTrial(int chosenBefore);
-    int timesChosen() const;
+    std::optional<p6::Program> readBeforeTrial();
+    bool chosenSince() const;
     enum class Switched { Yes, OtherContent, No, Unknown };
     Switched switchTo(p6::Slot slot, const p6::Program& expected, const std::optional<p6::Program>& before);
     p6::Progress progress();
@@ -114,7 +115,7 @@ private:
     std::optional<p6::Program> askedAbout; // the edited one, before it is replaced
     std::optional<p6::Slot> switchedTo;    // by us
     Clock::time_point switchedAt;
-    int programsChosen = 0; // on the synth
+    int chosenBefore = 0; // the value of current.timesChosen when the job was asked for
     int changesSeen = 0; // made on the synth
     unsigned channelHints = 0; // that the synth's MIDI channel may be another one now
     Clock::time_point lastChange;

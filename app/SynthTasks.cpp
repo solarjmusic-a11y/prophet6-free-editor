@@ -141,6 +141,7 @@ bool SynthTasks::start(const std::function<bool(const State&)>& allowed, std::fu
         if (current.busy || !allowed(current)) return false;
         current.busy = true;
         current.progress = 0;
+        chosenBefore = current.timesChosen;
         cancelled = false;
         pending = std::move(job);
     }
@@ -152,6 +153,7 @@ bool SynthTasks::edit(p6::ParameterChange change) {
     {
         const std::lock_guard lock(mutex);
         if (current.busy || !current.connected || !sync.edit(change)) return false;
+        askedAbout.reset(); // a different sound now, so ask again
         woken = true;
     }
     wake.notify_one();
@@ -169,13 +171,17 @@ void SynthTasks::synthChanged(const SynthEvent& event) {
         const std::lock_guard lock(mutex);
         if (event.channelHints != 0) channelHints |= event.channelHints;
         else if (event.programChanged) {
-            if (event.slot && event.slot == switchedTo && Clock::now() - switchedAt < kEcho) return; // not a new choice
+            const bool same = switchedTo && event.program == switchedTo->program && (!event.slot || event.slot == switchedTo);
+            if (same && Clock::now() - switchedAt < kEcho) return; // not a new choice
             sync.programChanged();
             endTrial(); // like any unsaved sound on the synth, the original is gone now
             current.slot = event.slot;
-            ++programsChosen;
+            ++current.timesChosen;
         }
-        else sync.receive(event.change);
+        else {
+            sync.receive(event.change);
+            askedAbout.reset();
+        }
         ++changesSeen;
         lastChange = Clock::now();
         woken = true;
@@ -380,11 +386,10 @@ void SynthTasks::backUpJob() {
 }
 
 void SynthTasks::auditionJob(const p6::Program& program, std::optional<p6::Slot> slot) {
-    const int chosen = timesChosen();
-    const auto before = readBeforeTrial(chosen);
+    const auto before = readBeforeTrial();
     if (!before) return;
     const auto switched = slot ? switchTo(*slot, program, before) : Switched::No;
-    if (timesChosen() != chosen) return; // the synth has the last word
+    if (chosenSince()) return; // the synth has the last word
     auto now = program;
     if (switched != Switched::Yes) {
         link.sendEditBuffer(program);
@@ -395,20 +400,21 @@ void SynthTasks::auditionJob(const p6::Program& program, std::optional<p6::Slot>
     if (switched == Switched::OtherContent)
         say("Program " + p6::slotText(*slot) + " on the synth has changed since this backup. You hear the one from the backup.");
     const std::lock_guard lock(mutex);
-    if (programsChosen != chosen) return;
+    if (current.timesChosen != chosenBefore) return;
     trying = Sound{program, slot};
     heard = now;
     if (switched != Switched::No) current.slot = switched == Switched::Unknown ? std::nullopt : slot;
 }
 
-int SynthTasks::timesChosen() const {
+// Whether a program was chosen on the synth since the job was asked for.
+bool SynthTasks::chosenSince() const {
     const std::lock_guard lock(mutex);
-    return programsChosen;
+    return current.timesChosen != chosenBefore;
 }
 
 // Reads the sound from the synth, because our copy lacks what the synth does not
 // tell us, such as new sequencer steps. Empty if it must not be replaced now.
-std::optional<p6::Program> SynthTasks::readBeforeTrial(int chosenBefore) {
+std::optional<p6::Program> SynthTasks::readBeforeTrial() {
     for (int round = 0; round < 2; ++round) { // the second one repeats the edits, as followSynth() would
         const auto next = [this] { const std::lock_guard lock(mutex); return sync.takeNext(); };
         while (const auto change = next()) link.setParameter(*change);
@@ -422,7 +428,7 @@ std::optional<p6::Program> SynthTasks::readBeforeTrial(int chosenBefore) {
         return {};
     }
     const std::lock_guard lock(mutex);
-    if (programsChosen != chosenBefore) return {};
+    if (current.timesChosen != chosenBefore) return {};
     if (!trying) original = Sound{*sound, current.slot};
     else if (*sound != heard && *sound != original->program && askedAbout != sound) {
         askedAbout = sound;
@@ -454,26 +460,26 @@ SynthTasks::Switched SynthTasks::switchTo(p6::Slot slot, const p6::Program& expe
 
 void SynthTasks::goBackJob(std::optional<p6::Slot> slot) {
     p6::Program sound;
-    int chosen = 0;
+    bool alreadyThere = false; // such as after trying the stored version of an edited program
     {
         const std::lock_guard lock(mutex);
         if (!original) return;
         sound = original->program;
         if (original->slot) slot = original->slot;
-        chosen = programsChosen;
+        alreadyThere = current.slot == slot;
     }
     auto switched = Switched::No;
     if (slot) switched = switchTo(*slot, sound, link.requestEditBuffer());
     bool back = switched == Switched::Yes;
     for (int attempt = 0; attempt < 3 && !back; ++attempt) { // it has unsaved changes, or no number
-        if (timesChosen() != chosen) return;
+        if (chosenSince()) return;
         link.sendEditBuffer(sound);
         back = link.requestEditBuffer() == sound;
     }
     if (!back) return say("Could not confirm that your sound is back. Try again.");
-    if (slot && switched == Switched::No) say("Your sound is back, but the synth did not switch to program " + p6::slotText(*slot) + ".");
+    if (slot && switched == Switched::No && !alreadyThere) say("Your sound is back, but the synth did not switch to program " + p6::slotText(*slot) + ".");
     const std::lock_guard lock(mutex);
-    if (programsChosen != chosen) return;
+    if (current.timesChosen != chosenBefore) return;
     endTrial();
     if (switched != Switched::No) current.slot = switched == Switched::Unknown ? std::nullopt : slot;
 }

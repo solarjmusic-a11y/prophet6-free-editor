@@ -346,9 +346,12 @@ int main() {
         trial(15);
         check(!list.keyPress(visage::KeyEvent(visage::KeyCode::Space, 0, true)) && !list.keyPress(visage::KeyEvent(visage::KeyCode::Down, visage::kModifierShift, true)),
               "other keys are left to the host");
-        synth.trial->asking = true;
         list.processMouseDown(at(5, 5));
+        list.processMouseDown(at(5, 5, 2)); // waits
+        auto count = played.size();
+        synth.trial->asking = true;
         view.update(synth);
+        check(played.size() == count, "the second click of a double-click does not answer the question");
         check(list.selected()->program.name() == "New 15" && view.trying().caption().find("KEEP IT") != std::string::npos && view.trying().name() == "015 New 15 (edited)",
               "a refused program is not highlighted, and the view asks about the edits");
         view.original().button().onToggle().callback(nullptr, false);
@@ -360,7 +363,16 @@ int main() {
         view.update(synth);
         check(view.original().name() == "015 New 15" && !view.trying().button().isVisible(), "then the tried one is mine");
         possible = false;
-        const auto count = played.size();
+        ++synth.timesChosen;
+        list.processMouseDown(at(5, 5));
+        view.update(synth);
+        possible = true;
+        ++synth.timesChosen;
+        count = played.size();
+        view.update(synth);
+        view.update(synth);
+        check(played.size() == count, "a program chosen on the synth cancels a waiting click");
+        possible = false;
         list.processMouseDown(at(5, 5));
         possible = true;
         view.update(synth);

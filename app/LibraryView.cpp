@@ -269,6 +269,8 @@ void LibraryView::carryOut() {
 
 void LibraryView::update(const Synth& now) {
     bool changed = !(now == synth);
+    const bool asks = now.trial && now.trial->asking && !(synth.trial && synth.trial->asking);
+    if (asks || now.timesChosen != synth.timesChosen) wanted = nullptr; // clicked before the user could know
     if (changed) {
         synth = now;
         describe();

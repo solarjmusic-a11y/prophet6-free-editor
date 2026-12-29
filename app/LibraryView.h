@@ -65,10 +65,12 @@ public:
     struct Synth {
         bool connected = false, ready = false; // ready: a program can be played now
         std::optional<p6::Slot> slot;          // on its display, if known
+        int timesChosen = 0;                   // programs, on the synth
         std::optional<p6::Program> sound;      // the current one, once it has been read
         std::optional<SynthTasks::Trial> trial;
         bool operator==(const Synth& o) const {
-            return connected == o.connected && ready == o.ready && slot == o.slot && sound == o.sound && trial == o.trial;
+            return connected == o.connected && ready == o.ready && slot == o.slot && timesChosen == o.timesChosen
+                   && sound == o.sound && trial == o.trial;
         }
     };
     void update(const Synth& now);

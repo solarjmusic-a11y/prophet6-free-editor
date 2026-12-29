@@ -19,6 +19,7 @@ PortNames listPorts();
 struct SynthEvent {
     bool programChanged = false;
     std::optional<p6::Slot> slot; // the program chosen, if its bank is known
+    int program = -1; // 0-99 in its bank, if a program changed
     unsigned channelHints = 0;  // not 0: the synth may use another MIDI channel now, see channelChanged()
     p6::ParameterChange change; // if neither of these
 };
@@ -84,7 +85,7 @@ private:
     std::atomic<unsigned> strangers{0}; // a bit for each channel known to be used by something else
     bool needsSync = false; // the last request got no answer, so a late one may still come
     int reopened = 0;
-    std::atomic<int> bank{-1}; // last selected on either side; -1 if unknown
+    std::atomic<int> bank{-1}; // last named by the synth; -1 if unknown
 
     const std::function<void(const SynthEvent&)> notify;
     std::array<p6::NrpnDecoder, 16> decoders; // MIDI thread only while the port is open

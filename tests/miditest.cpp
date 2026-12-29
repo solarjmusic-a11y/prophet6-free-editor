@@ -350,6 +350,11 @@ static void audition() {
     wait(tasks);
     auto t = tasks.trial();
     check(t && t->asking && t->trying.program == other && s.device.value(45) == 9, "so it is not simply replaced");
+    check(soon([&] { return tasks.edit({45, 10}); }) && soon([&] { return s.device.value(45) == 10; }) && !tasks.trial()->asking,
+          "another edit takes the question back");
+    tasks.audition(third);
+    wait(tasks);
+    check(tasks.trial()->asking && playing().name() == "Other", "and it is asked again");
     check(mine && t && t->original.program == *mine, "and the original is still the first sound");
     check(tasks.audition(third), "asked again");
     wait(tasks);
@@ -441,6 +446,18 @@ static void audition() {
     tasks.goBack();
     wait(tasks);
     check(!trying() && playing().name() == "Program 7", "and then works");
+    check(selected() == p6::Slot({0, 7}) && tasks.state().slot != p6::Slot({3, 7}), "without mixing up the banks");
+    check(soon([&] { return s.name() == "Program 7"; }), "in step");
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    wait(tasks);
+    tasks.goBack(p6::Slot{0, 7});
+    wait(tasks);
+    check(selected() == p6::Slot({0, 7}) && playing().name() == "Program 7", "a program chosen on the synth without its bank is found again");
+    check(soon([&] { return s.name() == "Program 7"; }), "in step");
+    tasks.audition(stored[312], p6::Slot{3, 12});
+    s.device.choose(8); // right after the click
+    wait(tasks);
+    check(soon([&] { return s.name() == "Program 8"; }) && !trying() && playing().name() == "Program 8", "one chosen on the synth meanwhile wins");
 }
 
 // Runs the named parts, or all of them. They are independent, so they can run at the same time.

@@ -68,7 +68,8 @@ struct VirtualSynth {
     }
     void choose(int program) {
         const std::lock_guard lock(mutex);
-        synth.editBuffer = synth.stored({0, program});
+        synth.selected = {0, program};
+        synth.editBuffer = synth.stored(synth.selected);
         out->send_message(0xC0, program);
     }
     int value(int nrpn) {

@@ -179,7 +179,7 @@ std::optional<p6::Program> SynthConnection::requestProgram(p6::Slot slot) {
 void SynthConnection::selectProgram(p6::Slot slot) {
     if (!slot.valid()) return;
     const int ch = channel;
-    bank = slot.bank;
+    bank = -1; // until the synth names one, as it may not have followed
     send({static_cast<std::uint8_t>(0xB0 | ch), p6::kBankSelect, static_cast<std::uint8_t>(slot.bank)});
     send({static_cast<std::uint8_t>(0xC0 | ch), static_cast<std::uint8_t>(slot.program)});
 }
@@ -250,7 +250,8 @@ void SynthConnection::received(const libremidi::message& m) {
         SynthEvent event;
         if (kind == 0xC0) {
             event.programChanged = true;
-            const p6::Slot slot{bank, m.bytes.size() > 1 ? m.bytes[1] : -1};
+            event.program = m.bytes.size() > 1 ? m.bytes[1] : -1;
+            const p6::Slot slot{bank, event.program};
             if (slot.valid()) event.slot = slot;
         } else {
             if (m.bytes.size() != 3) return;
