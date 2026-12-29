@@ -131,7 +131,7 @@ std::optional<p6::Program> SynthTasks::sound() const {
 void SynthTasks::synthChanged(const SynthEvent& event) {
     {
         const std::lock_guard lock(mutex);
-        if (event.channelDoubtful) channelDoubtful = true;
+        if (event.channelHints != 0) channelHints |= event.channelHints;
         else if (event.programChanged) sync.programChanged();
         else sync.receive(event.change);
         ++changesSeen;
@@ -216,7 +216,7 @@ void SynthTasks::followSynth() {
 
     const std::lock_guard lock(mutex);
     nextStep = nextPortCheck;
-    if (channelDoubtful) nextStep = std::min(nextStep, nextChannelCheck);
+    if (channelHints != 0) nextStep = std::min(nextStep, nextChannelCheck);
     if (sync.needsRead()) nextStep = std::min(nextStep, std::max(quietSince(), nextRead));
     if (sync.hasNext()) nextStep = std::min(nextStep, nextSend);
     else if (!sync.settled()) nextStep = std::min(nextStep, quietSince());
@@ -224,17 +224,19 @@ void SynthTasks::followSynth() {
 
 // Someone may have changed the MIDI channel on the synth.
 void SynthTasks::checkChannel() {
+    unsigned hints = 0;
     {
         const std::lock_guard lock(mutex);
-        if (!channelDoubtful || Clock::now() < nextChannelCheck) return;
-        channelDoubtful = false;
+        if (channelHints == 0 || Clock::now() < nextChannelCheck) return;
+        hints = channelHints;
     }
-    const bool changed = link.channelChanged();
+    const bool changed = link.channelChanged(hints);
     nextChannelCheck = Clock::now() + kChannelCheck;
-    if (!changed) return;
-    say("The synth's MIDI channel is now " + link.channelName() + ".");
     const std::lock_guard lock(mutex);
+    channelHints &= ~hints; // only now, as more of them arrived while we were asking
+    if (!changed) return;
     sync.programChanged(); // we have missed what it sent there, so read the sound again
+    log.push_back("The synth's MIDI channel is now " + link.channelName() + ".");
 }
 
 // When both sides have been quiet for a moment. Call with the mutex locked.
@@ -281,7 +283,7 @@ void SynthTasks::setConnected(bool connected) {
     nextPortCheck = Clock::now() + kPortCheck;
     const std::lock_guard lock(mutex);
     current.connected = connected;
-    channelDoubtful = false;
+    channelHints = 0;
     sync.reset();
     if (connected) sync.requestRead();
 }

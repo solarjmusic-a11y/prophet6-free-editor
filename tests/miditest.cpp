@@ -245,33 +245,54 @@ static void newChannel() {
     auto& tasks = s.tasks;
     s.device.synth.channel = 1;
     s.connect();
-    const auto last = [&] { const std::lock_guard lock(s.device.mutex); return s.device.played.empty() ? p6::Bytes{} : s.device.played.back(); };
-    tasks.play({0x90, 60, 100});
-    check(soon([&] { return last() == p6::Bytes{0x91, 60, 100}; }), "a note on the first channel");
-
-    s.device.setChannel(4, true);
-    check(soon([&] { tasks.play({0x90, 61, 100}); return last() == p6::Bytes{0x94, 61, 100}; }), "a reported new channel is followed");
-    check(soon([&] { return s.name() == "Program 0"; }) && tasks.edit({45, 70}) && soon([&] { return s.device.value(45) == 70; }), "  edits reach it");
-
-    s.device.setChannel(8, false);
-    std::this_thread::sleep_for(1500ms);
-    s.device.turnKnob({46, 30});
-    check(soon([&] { return s.shown(46) == 30; }), "one not reported is found with the next knob, which counts");
-    tasks.play({0x90, 62, 100});
-    check(soon([&] { return last() == p6::Bytes{0x98, 62, 100}; }), "  notes reach it");
     std::size_t seen = 0;
     int told = 0;
-    for (const auto& line : tasks.logSince(seen)) told += line.find("MIDI channel is now") != std::string::npos ? 1 : 0;
-    check(told == 2, "  and each change is explained once");
+    const auto toldAgain = [&] { // the log line comes after the sound has been dropped
+        const int before = told;
+        for (const auto& line : tasks.logSince(seen)) told += line.find("MIDI channel is now") != std::string::npos ? 1 : 0;
+        return told > before;
+    };
+    const auto last = [&] { const std::lock_guard lock(s.device.mutex); return s.device.played.empty() ? p6::Bytes{} : s.device.played.back(); };
+    const auto works = [&](int channel, int value, const char* what) {
+        const bool edited = soon([&] { return tasks.edit({45, value}); }) && soon([&] { return s.device.value(45) == value; });
+        tasks.play({0x90, 60, static_cast<std::uint8_t>(value)});
+        check(edited && soon([&] { return last() == p6::Bytes{static_cast<std::uint8_t>(0x90 | channel), 60, static_cast<std::uint8_t>(value)}; }), what);
+    };
+    works(1, 70, "edits and notes on the first channel");
 
-    std::this_thread::sleep_for(1500ms);
-    const int before = s.device.received;
-    for (int i = 0; i < 30; ++i) {
-        s.device.sendInterleaved(2, {45, i}, 3, {46, i}); // another device behind the synth
-        std::this_thread::sleep_for(50ms);
-    }
-    std::this_thread::sleep_for(1s);
-    check(s.device.received - before >= 1 && s.device.received - before <= 2 && s.shown(45) == 70, "strangers are asked about once each at most, and ignored");
+    s.device.setChannel(4, true);
+    check(soon(toldAgain), "a reported new channel is followed");
+    works(4, 71, "  edits and notes reach it");
+
+    s.device.setChannel(8, false);
+    s.device.turnKnob({46, 30});
+    check(soon(toldAgain) && soon([&] { return s.shown(46) == 30; }), "one not reported is found with the next knob, which counts");
+    works(8, 72, "  edits and notes reach it");
+
+    s.device.setChannel(127, true);
+    check(soon(toldAgain), "all channels");
+    works(0, 73, "  edits and notes reach it");
+    s.device.setChannel(4, false);
+    s.device.turnKnob({46, 31});
+    check(soon(toldAgain) && soon([&] { return s.shown(46) == 31; }), "from all channels to one, not reported");
+    works(4, 74, "  edits and notes reach it");
+
+    const auto questions = [&](const std::vector<int>& strangers) {
+        std::this_thread::sleep_for(1500ms); // until nothing is left to send or to ask
+        const int before = s.device.received;
+        for (int i = 0; i < 30; ++i) { // other devices behind the synth
+            for (const int c : strangers)
+                for (const auto cc : p6::encodeNrpn({45, i})) s.device.sendCc(c, cc);
+            std::this_thread::sleep_for(50ms);
+        }
+        std::this_thread::sleep_for(500ms);
+        return s.device.received - before;
+    };
+    check(questions({2}) == 1, "a stranger is asked about once");
+    check(questions({2}) == 0, "  and not again");
+    const int more = questions({2, 3, 5});
+    check(more >= 1 && more <= 2 && s.shown(45) == 74, "more strangers are asked about once, and ignored");
+    check(!toldAgain() && told == 4, "each change is explained once");
 }
 
 // Runs the named parts, or all of them. They are independent, so they can run at the same time.

@@ -71,7 +71,7 @@ private:
     std::pair<std::string, std::string> chosenPorts;
     p6::LiveSync sync;
     int changesSeen = 0; // made on the synth
-    bool channelDoubtful = false;
+    unsigned channelHints = 0; // that the synth's MIDI channel may be another one now
     Clock::time_point lastChange;
     std::vector<std::string> log;
 

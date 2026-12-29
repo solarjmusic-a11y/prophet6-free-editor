@@ -18,8 +18,8 @@ PortNames listPorts();
 // Something changed on the synth itself.
 struct SynthEvent {
     bool programChanged = false;
-    bool channelDoubtful = false; // the synth may use another MIDI channel now: call channelChanged()
-    p6::ParameterChange change;   // if neither of these
+    unsigned channelHints = 0;  // not 0: the synth may use another MIDI channel now, see channelChanged()
+    p6::ParameterChange change; // if neither of these
 };
 
 // A MIDI connection to one Prophet-6. The request functions block, so call them
@@ -43,8 +43,9 @@ public:
     std::optional<p6::Message> identify();
     std::optional<p6::Bytes> requestGlobals();
 
-    // Asks the synth for its MIDI channel and adopts it. True if it is a new one.
-    bool channelChanged();
+    // Asks the synth for its MIDI channel and adopts it. True if it is a new one. If not, the
+    // channels in hints (from the events) belong to something else and give no more hints.
+    bool channelChanged(unsigned hints);
     std::string channelName() const { return listenTo < 0 ? "all" : std::to_string(listenTo + 1); }
 
     // Sends a note or playing controller on the synth's channel. For any thread. Does
@@ -79,7 +80,6 @@ private:
     std::atomic<int> channel{0};     // 0-15, for sending
     std::atomic<int> listenTo{0}; // 0-15, or -1 for all channels
     std::atomic<unsigned> strangers{0}; // a bit for each channel known to be used by something else
-    std::atomic<unsigned> doubted{0};   // a bit for each channel heard that may be the synth's new one
     bool needsSync = false; // the last request got no answer, so a late one may still come
     int reopened = 0;
 

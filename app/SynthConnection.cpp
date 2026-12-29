@@ -1,4 +1,5 @@
 #include "SynthConnection.h"
+#include <algorithm>
 #include <chrono>
 #include <thread>
 
@@ -6,6 +7,7 @@ using namespace std::chrono_literals;
 
 namespace {
 constexpr auto kReplyTimeout = 1500ms; // a dump takes about 0.4 s over a DIN cable
+constexpr unsigned kReported = 1u << 16; // a channel hint: the synth says so itself
 constexpr auto kSettle = 20ms;         // after a parameter change
 constexpr auto kDumpSettle = 500ms;    // after sending a whole program
 
@@ -49,7 +51,6 @@ std::string SynthConnection::open(const std::string& input, const std::string& o
         channel = 0;
     }
     listenTo = 0;
-    strangers = doubted = 0;
     needsSync = false;
     reopened = 0;
     return openPorts();
@@ -65,6 +66,7 @@ std::string SynthConnection::openPorts() {
     if (!inPort || !outPort) return "The MIDI port is no longer there. Is the synth switched on and plugged in?";
 
     decoders = {};
+    strangers = 0;
     libremidi::input_configuration config;
     config.on_message = [this](const libremidi::message& m) { received(m); };
     config.ignore_sysex = false;
@@ -113,16 +115,13 @@ std::optional<p6::Message> SynthConnection::identify() {
     return m;
 }
 
-bool SynthConnection::channelChanged() {
+bool SynthConnection::channelChanged(unsigned hints) {
     const int before = listenTo;
-    const unsigned heard = doubted.exchange(0);
     if (!identify()) return false;
-    if (listenTo == before) {
-        strangers |= heard; // so they are not asked about again
-        return false;
-    }
-    strangers = 0;
-    return true;
+    const bool changed = listenTo != before;
+    if (changed) strangers = 0;
+    else strangers |= hints;
+    return changed;
 }
 
 std::optional<p6::Bytes> SynthConnection::requestGlobals() {
@@ -229,10 +228,12 @@ void SynthConnection::sendNow(const p6::Bytes& message) {
 void SynthConnection::received(const libremidi::message& m) {
     if (m.bytes.empty()) return;
     const int kind = m.bytes[0] & 0xF0, from = m.bytes[0] & 0x0F;
-    if (kind != 0xF0 && listenTo >= 0 && listenTo != from) {
+    if (kind != 0xF0) {
+        const int listening = listenTo;
         const unsigned bit = 1u << from;
-        if ((strangers & bit) == 0 && (doubted.fetch_or(bit) & bit) == 0 && notify) notify({.channelDoubtful = true});
-        return;
+        // A synth set to all channels sends on the first one.
+        if (from != std::max(listening, 0) && (strangers & bit) == 0 && notify) notify({.channelHints = bit});
+        if (listening >= 0 && listening != from) return;
     }
     if (kind == 0xB0 || kind == 0xC0) {
         auto& decoder = decoders[static_cast<std::size_t>(from)];
@@ -244,7 +245,7 @@ void SynthConnection::received(const libremidi::message& m) {
             const auto change = decoder.process({m.bytes[1], m.bytes[2]});
             if (!change) return;
             event.change = *change;
-            event.channelDoubtful = change->nrpn == p6::kMidiChannelNrpn;
+            if (change->nrpn == p6::kMidiChannelNrpn) event.channelHints = kReported;
         }
         if (notify) notify(event);
         return;
