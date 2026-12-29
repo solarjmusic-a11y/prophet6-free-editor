@@ -20,7 +20,7 @@ constexpr auto kQuiet = 300ms;       // without changes, before the sound is rea
 constexpr auto kCheckInterval = 2s;  // how often an idle synth is asked whether it is still there
 constexpr auto kRetry = 1s;          // between attempts to reconnect
 constexpr auto kDumpRetry = 3s;      // between attempts to read the sound if the synth does not send it
-constexpr auto kDumpWait = 500ms;    // for such an attempt, because edits have to wait meanwhile
+constexpr auto kDumpWait = 1000ms;   // for such an attempt, because edits have to wait meanwhile
 
 std::string text(const std::filesystem::path& p) {
     const auto u = p.u8string();
@@ -225,6 +225,7 @@ void SynthTasks::readSound(int seen) {
         dumpRetryAt = Clock::now() + kDumpRetry;
         const std::lock_guard lock(mutex);
         if (link.timesReopened() != reopened) sync.programChanged(); // we may have missed that it did
+        else sync.stopWaitingForConfirmation();
         return;
     }
     if (std::exchange(dumpsMissing, false)) say("The synth sends its sound again.");

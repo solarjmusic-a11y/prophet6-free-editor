@@ -35,6 +35,10 @@ public:
     bool needsRead() const { return readNeeded; }
     void requestRead() { readNeeded = true; }
 
+    // The sound cannot be read for now. Edits already sent count as done, so that an
+    // old one is never sent again over a knob turned on the synth in the meantime.
+    void stopWaitingForConfirmation();
+
     // Takes a sound that was just read. An edit missing from it is sent once more.
     // Returns the parameters that failed twice, for which the synth's value is kept.
     std::vector<int> load(const Program& program);

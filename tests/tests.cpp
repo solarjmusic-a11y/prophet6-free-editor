@@ -347,6 +347,23 @@ static void liveConfirmation() {
     CHECK(*s.sound() == took46 && !s.hasNext() && !s.needsRead());
 }
 
+static void liveWithoutDumps() {
+    LiveSync s;
+    s.load(Program{});
+    s.edit({45, 33}); s.takeNext(); s.edit({45, 66}); s.takeNext();
+    s.edit({46, 5});
+    s.stopWaitingForConfirmation();
+    CHECK(s.needsRead() && s.hasNext()); // the edit not sent yet is kept
+    s.receive({45, 33}); // much later, on the synth: not an echo any more
+    CHECK(stored(*s.sound(), 45) == 33);
+    s.takeNext();
+    s.stopWaitingForConfirmation();
+    Program now; // Param Xmit is off, so nobody told us about 46
+    now.data[static_cast<std::size_t>(findParameter(45)->offset)] = 33;
+    now.data[static_cast<std::size_t>(findParameter(46)->offset)] = 9;
+    CHECK(s.load(now).empty() && *s.sound() == now && !s.hasNext()); // the synth's values win
+}
+
 // Both sides change things at random, messages get lost, programs change. In the
 // end both must have the same sound, and nothing may reach the wrong program.
 static void liveRandom() {
@@ -427,7 +444,7 @@ int main() {
         {"mapper reports problems", mapperReportsProblems},
         {"mapper cancel", mapperCancel}, {"backup", backup},
         {"live edits", liveEdits}, {"live synth changes", liveSynthChanges},
-        {"live confirmation", liveConfirmation}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
+        {"live confirmation", liveConfirmation}, {"live without dumps", liveWithoutDumps}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

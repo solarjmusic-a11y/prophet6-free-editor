@@ -67,6 +67,18 @@ void LiveSync::programChanged() {
     readNeeded = true;
 }
 
+void LiveSync::stopWaitingForConfirmation() {
+    for (auto it = edits.begin(); it != edits.end();) {
+        if (!it->second.queued) {
+            it = edits.erase(it);
+            continue;
+        }
+        it->second.sent.clear();
+        it->second.retried = false;
+        ++it;
+    }
+}
+
 std::vector<int> LiveSync::load(const Program& program) {
     current = program;
     readNeeded = false;

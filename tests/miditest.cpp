@@ -164,6 +164,10 @@ static void liveSync() {
     check(tasks.edit({46, 44}) && soon([&] { return s.device.value(46) == 44; }), "  the next edit works too");
     s.device.turnKnob({47, 1});
     check(soon([&] { return shown(47) == 1; }) && shown(45) == 33 && shown(46) == 44, "  so do knobs on the synth");
+    std::this_thread::sleep_for(5s); // until the next failed read
+    s.device.turnKnob({45, 20});
+    tasks.edit({45, 33});
+    check(soon([&] { return s.device.value(45) == 33; }), "  the last change wins");
     setDumps(true);
     check(soon([&] { return !tasks.takeLog().empty(); }, 8s) && shown(45) == 33 && s.device.value(45) == 33, "  dumps are back, nothing jumps");
 
