@@ -46,12 +46,13 @@ MainView::MainView(SynthTasks& t, bool host)
     : tasks(t), inHost(host), font(14, visage::fonts::Lato_Regular_ttf), inputButton("", font), outputButton("", font),
       connectButton("Connect", font), backUpButton("Back up", font), mapButton("Map parameters", font),
       cancelButton("Cancel", font), copyButton("Copy log", font), clockButton("", font),
-      panel(font, [&t](p6::ParameterChange change) { return t.edit(change); }) {
-    for (auto* b : {&inputButton, &outputButton, &connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton})
+      viewButton("Library", font), panel(font, [&t](p6::ParameterChange change) { return t.edit(change); }), library(font, t.backupFolder()) {
+    for (auto* b : {&inputButton, &outputButton, &connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton, &viewButton})
         addChild(b);
     if (inHost) addChild(clockButton);
     addChild(progressBar);
     addChild(panel);
+    addChild(library, false);
     logView.setFont(font);
     logView.setMultiLine(true);
     logView.setJustification(visage::Font::kTopLeft);
@@ -72,6 +73,15 @@ MainView::MainView(SynthTasks& t, bool host)
         tasks.cancel();
     };
     clockButton.onToggle() = [this](visage::Button*, bool) { tasks.setClock(!tasks.clock().isOn()); };
+    viewButton.onToggle() = [this](visage::Button*, bool) {
+        const bool showLibrary = !library.isVisible();
+        library.setVisible(showLibrary);
+        panel.setVisible(!showLibrary);
+        viewButton.setText(showLibrary ? "Controls" : "Library");
+        if (showLibrary) library.refresh();
+    };
+    library.onAudition = [this](const p6::Program& program) { tasks.audition(program); };
+    library.onPutBack = [this] { tasks.endAudition(); };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
     std::tie(input, output) = tasks.ports(); // after the window was closed and opened again
@@ -98,6 +108,8 @@ void MainView::update() {
     enable(backUpButton, !s.busy && s.connected);
     enable(mapButton, !s.busy && s.connected && s.backedUp);
     enable(cancelButton, s.busy);
+    library.allow(s.connected && !s.busy, s.connected && !s.busy && s.auditioning);
+    if (std::exchange(wasBusy, s.busy) && !s.busy && library.isVisible()) library.refresh(); // there may be a new backup
     progressBar.set(s.progress);
     if (const char* clock = tasks.clock().isOn() ? "Clock: on" : "Clock: off"; clockText != clock) clockButton.setText(clockText = clock);
     showSound(s);
@@ -162,7 +174,7 @@ void MainView::draw(visage::Canvas& canvas) {
     canvas.setColor(0xffd8dce0);
     canvas.text("From synth", font, visage::Font::kLeft, kGap + 4, kGap, kLabelWidth, kRow);
     canvas.text("To synth", font, visage::Font::kLeft, kGap + 4, 2 * kGap + kRow, kLabelWidth, kRow);
-    canvas.text(soundText, font, visage::Font::kLeft, kGap + 4, 3 * kGap + 2 * kRow, width() - 2 * kGap, kRow);
+    canvas.text(soundText, font, visage::Font::kLeft, kGap + 4, 3 * kGap + 2 * kRow, width() - 4 * kGap - kLabelWidth, kRow);
 }
 
 void MainView::resized() {
@@ -172,7 +184,8 @@ void MainView::resized() {
         b->setBounds(kGap + kLabelWidth, y, w - kLabelWidth, kRow);
         y += kRow + kGap;
     }
-    y += kRow; // the line with the current sound
+    viewButton.setBounds(width() - kGap - kLabelWidth, y, kLabelWidth, kRow - 4); // next to the current sound
+    y += kRow;
     std::vector<visage::UiButton*> row = {&connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton};
     if (inHost) row.push_back(&clockButton);
     const auto count = static_cast<float>(row.size());
@@ -187,5 +200,6 @@ void MainView::resized() {
     y += 8 + kGap;
     const float rest = std::max(0.0f, height() - y - kGap), panelHeight = std::max(0.0f, rest - kGap) * 0.7f;
     panel.setBounds(kGap, y, w, panelHeight);
+    library.setBounds(kGap, y, w, panelHeight);
     logView.setBounds(kGap, y + panelHeight + kGap, w, std::max(0.0f, rest - panelHeight - kGap));
 }

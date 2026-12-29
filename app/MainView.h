@@ -1,4 +1,5 @@
 #pragma once
+#include "LibraryView.h"
 #include "SoundPanel.h"
 #include "SynthTasks.h"
 #include <visage/ui.h>
@@ -36,9 +37,10 @@ private:
     SynthTasks& tasks;
     const bool inHost;
     visage::Font font;
-    visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton, clockButton;
+    visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton, clockButton, viewButton;
     ProgressBar progressBar;
     SoundPanel panel;
+    LibraryView library; // in the place of the panel, when asked for
     visage::TextEditor logView;
     std::string logText, soundText, clockText;
     std::size_t logSeen = 0;
@@ -46,6 +48,7 @@ private:
     PortNames ports;
     std::string input, output;
     int ticks = 0;
+    bool wasBusy = false;
     std::function<void()> onIdle;
     visage::EventTimer timer;
 };
