@@ -42,13 +42,14 @@ void sayFirstSteps(SynthTasks& tasks) {
     tasks.say("Then choose the Prophet-6 ports and press Connect.");
 }
 
-MainView::MainView(SynthTasks& t)
-    : tasks(t), font(14, visage::fonts::Lato_Regular_ttf), inputButton("", font), outputButton("", font),
+MainView::MainView(SynthTasks& t, bool host)
+    : tasks(t), inHost(host), font(14, visage::fonts::Lato_Regular_ttf), inputButton("", font), outputButton("", font),
       connectButton("Connect", font), backUpButton("Back up", font), mapButton("Map parameters", font),
-      cancelButton("Cancel", font), copyButton("Copy log", font),
+      cancelButton("Cancel", font), copyButton("Copy log", font), clockButton("", font),
       panel(font, [&t](p6::ParameterChange change) { return t.edit(change); }) {
     for (auto* b : {&inputButton, &outputButton, &connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton})
         addChild(b);
+    if (inHost) addChild(clockButton);
     addChild(progressBar);
     addChild(panel);
     logView.setFont(font);
@@ -70,6 +71,7 @@ MainView::MainView(SynthTasks& t)
         tasks.say("Cancelling...");
         tasks.cancel();
     };
+    clockButton.onToggle() = [this](visage::Button*, bool) { tasks.setClock(!tasks.clockOn()); };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
     std::tie(input, output) = tasks.ports(); // after the window was closed and opened again
@@ -97,6 +99,7 @@ void MainView::update() {
     enable(mapButton, !s.busy && s.connected && s.backedUp);
     enable(cancelButton, s.busy);
     progressBar.set(s.progress);
+    if (const char* clock = tasks.clockOn() ? "Clock: on" : "Clock: off"; clockText != clock) clockButton.setText(clockText = clock);
     showSound(s);
 
     const auto lines = tasks.logSince(logSeen);
@@ -170,9 +173,12 @@ void MainView::resized() {
         y += kRow + kGap;
     }
     y += kRow; // the line with the current sound
-    const float each = (w - 4 * kGap) / 5;
+    std::vector<visage::UiButton*> row = {&connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton};
+    if (inHost) row.push_back(&clockButton);
+    const auto count = static_cast<float>(row.size());
+    const float each = (w - (count - 1) * kGap) / count;
     float x = kGap;
-    for (auto* b : {&connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton}) {
+    for (auto* b : row) {
         b->setBounds(x, y, each, kRow);
         x += each + kGap;
     }

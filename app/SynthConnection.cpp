@@ -118,6 +118,7 @@ void SynthConnection::play(const std::array<std::uint8_t, 3>& m) {
     const std::lock_guard lock(outMutex);
     if (!known || out == nullptr) return;
     const int kind = m[0] & 0xF0;
+    if (kind == 0xF0) return sendNow({m[0]}); // clock has no channel
     if (kind == 0x90 && m[2] > 0) held.set(m[1] & 0x7F);
     else if (kind == 0x90 || kind == 0x80) held.reset(m[1] & 0x7F);
     else if (kind == 0xB0 && m[1] == 64) pedal = m[2] >= 64;

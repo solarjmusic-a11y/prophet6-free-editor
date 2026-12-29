@@ -42,7 +42,7 @@ public:
     std::optional<p6::Message> identify();
     std::optional<p6::Bytes> requestGlobals();
 
-    // Sends a note or playing controller on the synth's channel. For any thread. Does
+    // Sends a note or playing controller on the synth's channel, or MIDI clock. For any thread. Does
     // nothing until the synth has been identified. Notes still held when the ports are
     // closed are released, because their ends might get lost.
     void play(const std::array<std::uint8_t, 3>& message);

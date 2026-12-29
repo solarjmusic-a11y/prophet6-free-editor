@@ -26,8 +26,10 @@ The plugin should be the only program that talks to the synth. In Ableton Live's
 
 - Notes, pitch bend, aftertouch, mod wheel, foot controller, brightness and the damper pedal are passed on. Other controllers
   and program changes are not, because they could change the sound without the editor noticing.
-- MIDI clock is not sent yet, so the arpeggiator and sequencer do not follow the DAW's tempo.
-- The project remembers the MIDI ports, not the sound.
+- For the synth's arpeggiator, sequencer and synced effects to follow the DAW's tempo, switch on Clock in the plugin, and on the
+  synth set MIDI Clock to In and Clock Port to USB. Keep Sync off for the synth in the DAW, or it gets two clocks. This is new
+  and has not been tried on a real synth yet.
+- The project remembers the MIDI ports and the clock switch, not the sound.
 - Several instances in one DAW share the connection. Do not run the standalone app at the same time.
 
 To use the standalone app next to Live instead, turn on Track for the output, so that a MIDI track can play the synth.

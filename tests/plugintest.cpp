@@ -1,4 +1,5 @@
 // Drives the plugin like a host does, without opening its window.
+#include "ClockSource.h"
 #include "NotePlayer.h"
 #include "Plugin.h"
 #ifdef __APPLE__
@@ -69,6 +70,71 @@ static void notePlayer() {
     check(sent.empty(), "nothing starts to play once the plugin is being removed");
 }
 
+static void clockTimes() {
+    struct Tick { double beat; std::uint8_t status; };
+    std::vector<Tick> all;
+    ClockSource clock;
+    double beat = 0; // where the host is
+    const auto run = [&](double length, double tempo, bool playing, double block = 0.0107) { // seconds
+        all.clear();
+        for (double t = 0; t < length; t += block) {
+            clock.advance({tempo, playing, playing ? std::optional(beat) : std::nullopt}, block,
+                          [&](double at, std::uint8_t status) { all.push_back({beat + at * tempo / 60, status}); });
+            if (playing) beat += block * tempo / 60;
+        }
+    };
+    const auto count = [&](std::uint8_t status) { return std::count_if(all.begin(), all.end(), [&](const Tick& t) { return t.status == status; }); };
+    const auto onGrid = [&] { // every tick once, none missing
+        std::vector<long> ticks;
+        for (const auto& t : all) if (t.status == ClockSource::kTick) {
+            if (std::abs(t.beat * 24 - std::round(t.beat * 24)) > 0.01) return false;
+            ticks.push_back(std::lround(t.beat * 24));
+        }
+        for (std::size_t i = 1; i < ticks.size(); ++i) if (ticks[i] != ticks[i - 1] + 1) return false;
+        return !ticks.empty();
+    };
+
+    run(10, 120, false);
+    check(std::abs(count(ClockSource::kTick) - 480) <= 2 && count(ClockSource::kStart) == 0, "clock runs while the host is stopped");
+    beat = 4;
+    run(10, 120, true);
+    check(all.size() > 1 && all[0].status == ClockSource::kStart && all[0].beat == 4 && count(ClockSource::kStart) == 1, "start comes with the first beat");
+    check(onGrid() && std::abs(count(ClockSource::kTick) - 480) <= 1, "  and every tick follows once");
+    bool steady = true;
+    for (double tempo = 60; tempo < 200; tempo += 7.3) { run(1, tempo, true); steady = steady && onGrid() && count(ClockSource::kStart) == 0; }
+    check(steady, "tempo changes lose and double nothing");
+    run(1, 133, true, 0.2);
+    check(onGrid(), "nor do long blocks");
+    beat = std::round(beat * 1000) / 1000 - 8;
+    run(1, 133, true);
+    check(count(ClockSource::kStart) == 0, "a loop does not start the pattern again");
+    beat += 0.4;
+    run(2, 133, true);
+    const auto start = std::find_if(all.begin(), all.end(), [](const Tick& t) { return t.status == ClockSource::kStart; });
+    check(start != all.end() && std::abs(start->beat - std::round(start->beat)) < 0.001, "a jump to another place starts it on the next beat");
+    run(1, 133, false);
+    check(all[0].status == ClockSource::kStop && count(ClockSource::kStop) == 1 && count(ClockSource::kTick) > 50, "stop comes once, and the clock goes on");
+    beat = 2.3;
+    run(0.1, 60, true);
+    check(count(ClockSource::kStart) == 0, "playing from within a beat waits for the next one");
+    run(0.1, 60, false);
+    check(count(ClockSource::kStop) == 0, "  and needs no stop before that");
+    run(1, 0, true);
+    check(all.empty(), "no tempo, no clock");
+
+    BlockTimer timer;
+    const auto begin = Clock::now();
+    auto last = timer.start(begin, 0.01);
+    double worst = 0;
+    for (int i = 1; i < 500; ++i) {
+        const auto t = timer.start(begin + i * 10ms + (i % 3) * 3ms, 0.01); // called up to 6 ms late
+        if (i > 100) worst = std::max(worst, std::abs(std::chrono::duration<double, std::milli>(t - last).count() - 10));
+        last = t;
+    }
+    check(worst < 0.7 && last - (begin + 4990ms) < 7ms, "uneven calls become even times");
+    check(timer.start(begin + 20s, 0.01) == begin + 20s, "a pause is not caught up");
+}
+
 // The smallest possible host.
 struct Host {
     Host() {
@@ -87,7 +153,7 @@ struct Host {
         plugin->deactivate(plugin);
     }
     template <typename Event>
-    bool process(const std::vector<Event>& list) {
+    bool process(const std::vector<Event>& list, const clap_event_transport* transport = nullptr) {
         float left[64], right[64];
         std::fill_n(left, 64, 1.0f);
         std::fill_n(right, 64, 1.0f);
@@ -104,6 +170,7 @@ struct Host {
         p.audio_outputs = &output;
         p.audio_outputs_count = 1;
         p.in_events = &in;
+        p.transport = transport;
         p.out_events = &out;
         return plugin->process(plugin, &p) == CLAP_PROCESS_CONTINUE && left[0] == 0 && right[63] == 0;
     }
@@ -136,7 +203,7 @@ static clap_event_note note(std::uint16_t type, std::int16_t key, double velocit
 
 static void lifeInAHost() {
     Host host;
-    check(host.save() == "Prophet-6 Editor 1\n\n\n", "an unused plugin remembers no ports");
+    check(host.save() == "Prophet-6 Editor 1\n\n\nclock off\n", "an unused plugin remembers no ports");
     check(!host.load("something else"), "foreign settings are refused");
     check(host.load(host.save()), "its own are accepted");
     host.start();
@@ -149,7 +216,7 @@ static void withSynth() {
     Session s(realLayout());
     s.device.synth.channel = 4;
     const auto played = [&] { const std::lock_guard lock(s.device.mutex); return s.device.played; };
-    const std::string settings = "Prophet-6 Editor 1\n" + s.port + "\n" + s.port + "\n";
+    const std::string settings = "Prophet-6 Editor 1\n" + s.port + "\n" + s.port + "\nclock off\n";
     std::string saved;
     {
         Host first, second;
@@ -186,13 +253,56 @@ static void withSynth() {
     check(soon([&] { const auto all = played(); return !all.empty() && all.back() == p6::Bytes{0x84, 70, 0}; }),
           "removing the last instance releases its note");
 }
+
+static void clockToSynth() {
+    Session s(realLayout());
+    s.device.synth.channel = 4;
+    Host first, second;
+    first.load("Prophet-6 Editor 1\n" + s.port + "\n" + s.port + "\nclock on\n");
+    first.start();
+    second.start();
+    check(second.save().find("clock on") != std::string::npos, "the clock switch is shared and remembered");
+    clap_event_transport transport{};
+    transport.header = {sizeof transport, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0};
+    transport.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE;
+    transport.tempo = 150; // 60 ticks a second
+    const auto count = [&](std::uint8_t status) { const std::lock_guard lock(s.device.mutex); return std::count(s.device.clock.begin(), s.device.clock.end(), status); };
+    std::int64_t frames = 0;
+    const auto run = [&](std::chrono::milliseconds length) {
+        const auto begin = Clock::now();
+        for (std::int64_t done = 0; done * 1000 < length.count() * 48000; done += 64) {
+            transport.song_pos_beats = static_cast<std::int64_t>(static_cast<double>(frames) / 48000 * 2.5 * static_cast<double>(CLAP_BEATTIME_FACTOR));
+            first.process<clap_event_note>({}, &transport);
+            second.process<clap_event_note>({}, &transport);
+            if (transport.flags & CLAP_TRANSPORT_IS_PLAYING) frames += 64;
+            std::this_thread::sleep_until(begin + std::chrono::microseconds((done + 64) * 1000000 / 48000));
+        }
+    };
+    check(soon([&] { run(20ms); return count(0xF8) > 0; }), "clock reaches the synth");
+    const auto before = count(0xF8);
+    run(1000ms);
+    std::this_thread::sleep_for(50ms);
+    const auto ticks = count(0xF8) - before;
+    check(ticks >= 57 && ticks <= 63, "at the right speed, although there are two instances");
+    transport.flags |= CLAP_TRANSPORT_IS_PLAYING;
+    run(200ms);
+    check(soon([&] { return count(0xFA) == 1; }) && count(0xFC) == 0, "start is sent once");
+    first.stop();
+    check(soon([&] { return count(0xFC) == 1; }), "stop is sent when the instance ends");
+    const auto then = count(0xF8);
+    run(200ms);
+    check(soon([&] { return count(0xF8) > then + 5; }), "the other instance takes over");
+    second.stop();
+}
 #endif
 
 int main() {
     notePlayer();
+    clockTimes();
     lifeInAHost();
 #ifdef __APPLE__
     withSynth();
+    clockToSynth();
 #endif
     return failures ? 1 : 0;
 }

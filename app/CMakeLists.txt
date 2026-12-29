@@ -17,7 +17,7 @@ FetchContent_Declare(visage URL https://github.com/VitalAudio/visage/archive/${V
 FetchContent_MakeAvailable(libremidi visage)
 
 # Everything except the window, shared by the app, the plugins and the tests.
-add_library(p6app STATIC NotePlayer.cpp SynthConnection.cpp SynthTasks.cpp)
+add_library(p6app STATIC ClockSource.cpp NotePlayer.cpp SynthConnection.cpp SynthTasks.cpp)
 target_compile_features(p6app PUBLIC cxx_std_20)
 target_include_directories(p6app PUBLIC .)
 target_link_libraries(p6app PUBLIC p6core libremidi::libremidi)

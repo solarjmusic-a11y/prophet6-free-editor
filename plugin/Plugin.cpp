@@ -1,4 +1,5 @@
 #include "Plugin.h"
+#include "ClockSource.h"
 #include "MainView.h"
 #include "NotePlayer.h"
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <clap/helpers/plugin.hxx>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <visage/app.h>
@@ -16,6 +18,7 @@ namespace {
 using Base = clap::helpers::Plugin<clap::helpers::MisbehaviourHandler::Ignore, clap::helpers::CheckingLevel::Minimal>;
 
 constexpr const char* kStateHeader = "Prophet-6 Editor 1";
+constexpr const char* kClockOn = "clock on";
 constexpr int kWidth = 760, kHeight = 700;
 
 const char* const features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
@@ -41,7 +44,7 @@ std::shared_ptr<SynthTasks> sharedTasks() {
 }
 
 struct Editor {
-    explicit Editor(SynthTasks& tasks) : view(tasks) {
+    explicit Editor(SynthTasks& tasks) : view(tasks, true) {
         window.setWindowDimensions(kWidth, kHeight);
         window.addChild(view);
         window.onResize() += [this] { view.setBounds(0, 0, window.width(), window.height()); };
@@ -55,6 +58,7 @@ struct Editor {
 class Plugin : public Base {
 public:
     explicit Plugin(const clap_host* host) : Base(&descriptor, host) {}
+    ~Plugin() override { tasks->releaseClock(this); }
 
 private:
     using Clock = NotePlayer::Clock;
@@ -63,8 +67,14 @@ private:
         sampleRate = rate;
         return true;
     }
-    void deactivate() noexcept override { notes.releaseNow(); }
-    void stopProcessing() noexcept override { notes.release(Clock::now()); }
+    void deactivate() noexcept override {
+        notes.releaseNow();
+        tasks->releaseClock(this);
+    }
+    void stopProcessing() noexcept override {
+        stopClock();
+        notes.release(Clock::now());
+    }
     void reset() noexcept override { notes.release(Clock::now()); }
 
     clap_process_status process(const clap_process* p) noexcept override {
@@ -76,17 +86,49 @@ private:
             }
             output.constant_mask = ~std::uint64_t{0};
         }
-        const auto now = Clock::now();
+        const double seconds = p->frames_count / sampleRate;
+        const auto start = timer.start(Clock::now(), seconds);
         const auto* events = p->in_events;
-        for (std::uint32_t i = 0, count = events->size(events); i < count; ++i) handle(*events->get(events, i), now);
+        const std::uint32_t count = events->size(events);
+        std::uint32_t next = 0;
+        const auto handleUntil = [&](double offset) { // the sender needs everything in order of time
+            for (; next < count && events->get(events, next)->time / sampleRate < offset; ++next) handle(*events->get(events, next), start);
+        };
+        if (tasks->clockOn() && tasks->claimClock(this)) {
+            clock.advance(transportOf(p->transport), seconds, [&](double offset, std::uint8_t status) {
+                handleUntil(offset);
+                notes.clock(status, later(start, offset));
+            });
+        } else {
+            stopClock();
+        }
+        handleUntil(std::numeric_limits<double>::infinity());
         return CLAP_PROCESS_CONTINUE;
+    }
+
+    static Clock::time_point later(Clock::time_point start, double seconds) {
+        return start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(seconds));
+    }
+
+    static ClockSource::Host transportOf(const clap_event_transport* t) {
+        ClockSource::Host host;
+        if (t == nullptr || (t->flags & CLAP_TRANSPORT_HAS_TEMPO) == 0) return host;
+        host.tempo = t->tempo;
+        host.playing = (t->flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+        if (t->flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE)
+            host.beat = static_cast<double>(t->song_pos_beats) / static_cast<double>(CLAP_BEATTIME_FACTOR);
+        return host;
+    }
+
+    void stopClock() {
+        if (clock.stop()) notes.clock(ClockSource::kStop, Clock::now());
+        tasks->releaseClock(this);
     }
 
     void handle(const clap_event_header& event, Clock::time_point blockStart) noexcept {
         if (event.space_id != CLAP_CORE_EVENT_SPACE_ID) return;
         // Keeps the distance between notes of one block, which would otherwise all start together.
-        const auto when = blockStart + std::chrono::duration_cast<Clock::duration>(
-                                           std::chrono::duration<double>(event.time / sampleRate));
+        const auto when = later(blockStart, event.time / sampleRate);
         if (event.type == CLAP_EVENT_MIDI) {
             const auto& midi = reinterpret_cast<const clap_event_midi&>(event);
             notes.play({midi.data[0], midi.data[1], midi.data[2]}, when);
@@ -125,11 +167,11 @@ private:
         return true;
     }
 
-    // A project remembers the ports and connects again when it is opened. It does not change the sound.
+    // A project remembers the ports and the clock switch, and connects again when it is opened. It does not change the sound.
     bool implementsState() const noexcept override { return true; }
     bool stateSave(const clap_ostream* stream) noexcept override {
         const auto [input, output] = tasks->ports();
-        const std::string text = std::string(kStateHeader) + "\n" + input + "\n" + output + "\n";
+        const std::string text = std::string(kStateHeader) + "\n" + input + "\n" + output + "\n" + (tasks->clockOn() ? kClockOn : "clock off") + "\n";
         for (std::size_t done = 0; done < text.size();) {
             const auto n = stream->write(stream, text.data() + done, text.size() - done);
             if (n <= 0) return false;
@@ -147,11 +189,13 @@ private:
             text.append(part, static_cast<std::size_t>(n));
         }
         std::istringstream lines(text);
-        std::string header, input, output;
+        std::string header, input, output, clockLine; // the last one is missing in old projects
         std::getline(lines, header);
         std::getline(lines, input);
         std::getline(lines, output);
+        std::getline(lines, clockLine);
         if (header != kStateHeader) return false;
+        if (clockLine == kClockOn) tasks->setClock(true);
         // Another instance may have connected already.
         if (!input.empty() && !output.empty() && !tasks->state().connected) tasks->connect(input, output);
         return true;
@@ -217,6 +261,8 @@ private:
     NotePlayer notes{[this](const NotePlayer::Message& m) { tasks->play(m); }}; // goes before the tasks it uses
     std::unique_ptr<Editor> editor;
     double sampleRate = 44100;
+    BlockTimer timer; // this and the clock on the audio thread only
+    ClockSource clock;
 };
 
 std::uint32_t pluginCount(const clap_plugin_factory*) { return 1; }

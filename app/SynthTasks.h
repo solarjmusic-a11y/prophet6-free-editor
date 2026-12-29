@@ -35,6 +35,16 @@ public:
     // Notes and playing controllers, passed on at once from any thread, even while a job runs.
     void play(const std::array<std::uint8_t, 3>& message) { link.play(message); }
 
+    // MIDI clock from the host's tempo. Off at first. Only one plugin instance at a time may
+    // send it, or the synth would run too fast: an instance sends while claimClock is true.
+    void setClock(bool on);
+    bool clockOn() const { return clock; }
+    bool claimClock(const void* instance) {
+        const void* owner = nullptr;
+        return clockOwner.compare_exchange_strong(owner, instance) || owner == instance;
+    }
+    void releaseClock(const void* instance) { clockOwner.compare_exchange_strong(instance, nullptr); }
+
     State state() const;
     std::pair<std::string, std::string> ports() const; // input and output of the last connect()
     void say(const std::string& line);
@@ -61,6 +71,8 @@ private:
 
     const std::filesystem::path folder;
     std::atomic<bool> cancelled{false};
+    std::atomic<bool> clock{false};
+    std::atomic<const void*> clockOwner{nullptr};
 
     mutable std::mutex mutex; // guards this group
     std::condition_variable wake;
