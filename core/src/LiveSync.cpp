@@ -84,6 +84,7 @@ void LiveSync::settle() {
             continue;
         }
         e.repeated = true;
+        e.sent.clear(); // their echoes have arrived by now, so from here on these values mean the knob
         enqueue(nrpn, e);
         ++it;
     }

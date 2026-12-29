@@ -143,7 +143,7 @@ void SynthConnection::sendEditBuffer(const p6::Program& program) {
 }
 
 std::optional<p6::Message> SynthConnection::request(const p6::Bytes& message, Filter wanted) {
-    if (needsSync && !resync()) return std::nullopt;
+    if ((needsSync || !isOpen()) && !resync()) return std::nullopt;
     auto result = exchange(message, std::move(wanted));
     needsSync = !result;
     return result;
