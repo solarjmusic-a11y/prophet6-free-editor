@@ -31,6 +31,12 @@ Bytes makeGlobalsRequest();
 Bytes makeProgramDump(Slot slot, const Program& program); // empty if the slot is invalid
 Bytes makeEditBufferDump(const Program& program);
 
+// Positions in Message::globals, as seen on OS 1.7.5.
+constexpr std::size_t kGlobalMidiChannel = 2; // 0 = all, 1-16
+constexpr std::size_t kGlobalParamReceive = 6;
+constexpr int kParamReceiveCc = 1; // 0 = off
+constexpr int kParamReceiveNrpn = 2;
+
 enum class MessageType {
     Unknown,   // not ours, or not something we understand
     Malformed, // addressed to a Prophet-6 but damaged; must never be used
@@ -44,8 +50,10 @@ struct Message {
     Slot slot;              // ProgramRequest, ProgramDump
     Program program;        // ProgramDump, EditBufferDump
     Bytes globals;          // GlobalsDump, one byte per parameter
+    int channel = -1;       // InquiryReply: 0-15, or 127 when the synth listens on all
     int versionMajor = 0;   // InquiryReply
     int versionMinor = 0;
+    int versionPatch = 0;
 };
 
 // Expects one complete message, including F0 and F7.

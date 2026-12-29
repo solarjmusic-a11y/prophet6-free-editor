@@ -1,0 +1,165 @@
+#include "SynthConnection.h"
+#include <chrono>
+#include <thread>
+
+using namespace std::chrono_literals;
+
+namespace {
+constexpr auto kReplyTimeout = 1500ms; // a dump takes about 0.4 s over a DIN cable
+constexpr auto kSettle = 20ms;         // after a parameter change
+constexpr auto kDumpSettle = 500ms;    // after sending a whole program
+
+libremidi::observer makeObserver() {
+    libremidi::observer_configuration c;
+    c.track_hardware = true;
+    c.track_virtual = true;
+    c.notify_in_constructor = false;
+    return libremidi::observer{c};
+}
+
+std::string nameOf(const libremidi::port_information& p) {
+    return p.display_name.empty() ? p.port_name : p.display_name;
+}
+
+template <typename Ports>
+auto findPort(const Ports& ports, const std::string& name) -> std::optional<typename Ports::value_type> {
+    for (const auto& p : ports)
+        if (nameOf(p) == name) return p;
+    return std::nullopt;
+}
+} // namespace
+
+PortNames listPorts() {
+    const auto observer = makeObserver();
+    PortNames names;
+    for (const auto& p : observer.get_input_ports()) names.inputs.push_back(nameOf(p));
+    for (const auto& p : observer.get_output_ports()) names.outputs.push_back(nameOf(p));
+    return names;
+}
+
+std::string SynthConnection::open(const std::string& input, const std::string& output) {
+    inputName = input;
+    outputName = output;
+    channel = 0;
+    needsSync = false;
+    reopened = 0;
+    return openPorts();
+}
+
+// Looks the ports up by name each time, because a synth that was unplugged and
+// plugged in again comes back as a new device.
+std::string SynthConnection::openPorts() {
+    close();
+    const auto observer = makeObserver();
+    const auto inPort = findPort(observer.get_input_ports(), inputName);
+    const auto outPort = findPort(observer.get_output_ports(), outputName);
+    if (!inPort || !outPort) return "The MIDI port is no longer there. Is the synth switched on and plugged in?";
+
+    libremidi::input_configuration config;
+    config.on_message = [this](const libremidi::message& m) { received(m); };
+    config.ignore_sysex = false;
+    in = std::make_unique<libremidi::midi_in>(config);
+    out = std::make_unique<libremidi::midi_out>();
+    if (in->open_port(*inPort).is_set() || out->open_port(*outPort).is_set()) {
+        close();
+        return "Could not open the MIDI ports. Another program may be using them.";
+    }
+    return {};
+}
+
+void SynthConnection::close() {
+    in.reset(); // first, so no message arrives while the rest goes away
+    out.reset();
+}
+
+std::optional<p6::Message> SynthConnection::identify() {
+    auto m = request(p6::makeDeviceInquiry(),
+                     [](const p6::Message& r) { return r.type == p6::MessageType::InquiryReply; });
+    if (m) channel = m->channel >= 0 && m->channel < 16 ? m->channel : 0;
+    return m;
+}
+
+std::optional<p6::Bytes> SynthConnection::requestGlobals() {
+    const auto m = request(p6::makeGlobalsRequest(),
+                           [](const p6::Message& r) { return r.type == p6::MessageType::GlobalsDump; });
+    if (m) return m->globals;
+    return std::nullopt;
+}
+
+void SynthConnection::setParameter(p6::ParameterChange change) {
+    for (const auto cc : p6::encodeNrpn(change))
+        send({static_cast<std::uint8_t>(0xB0 | channel), cc.controller, cc.value});
+    std::this_thread::sleep_for(kSettle);
+}
+
+std::optional<p6::Program> SynthConnection::requestEditBuffer() {
+    const auto m = request(p6::makeEditBufferRequest(),
+                           [](const p6::Message& r) { return r.type == p6::MessageType::EditBufferDump; });
+    if (m) return m->program;
+    return std::nullopt;
+}
+
+std::optional<p6::Program> SynthConnection::requestProgram(p6::Slot slot) {
+    const auto m = request(p6::makeProgramRequest(slot), [slot](const p6::Message& r) {
+        return r.type == p6::MessageType::ProgramDump && r.slot == slot;
+    });
+    if (m) return m->program;
+    return std::nullopt;
+}
+
+void SynthConnection::sendEditBuffer(const p6::Program& program) {
+    send(p6::makeEditBufferDump(program));
+    std::this_thread::sleep_for(kDumpSettle);
+}
+
+std::optional<p6::Message> SynthConnection::request(const p6::Bytes& message, Filter wanted) {
+    if (needsSync && !resync()) return std::nullopt;
+    auto result = exchange(message, std::move(wanted));
+    needsSync = !result;
+    return result;
+}
+
+// Dumps carry no request number, so a late answer looks just like the answer to
+// the next request. Replies arrive in order: once the synth answers an inquiry,
+// everything older has arrived too and has been ignored. If even that fails,
+// reopen the ports once, in case the synth was unplugged and plugged in again.
+bool SynthConnection::resync() {
+    const auto ask = [this] {
+        return exchange(p6::makeDeviceInquiry(), [](const p6::Message& r) {
+            return r.type == p6::MessageType::InquiryReply; }).has_value();
+    };
+    if (!ask()) {
+        ++reopened;
+        if (!openPorts().empty() || !ask()) return false;
+    }
+    needsSync = false;
+    return true;
+}
+
+std::optional<p6::Message> SynthConnection::exchange(const p6::Bytes& message, Filter wanted) {
+    if (!isOpen()) return std::nullopt;
+    std::unique_lock lock(mutex);
+    reply.reset();
+    filter = std::move(wanted);
+    lock.unlock();
+    send(message);
+    lock.lock();
+    arrived.wait_for(lock, kReplyTimeout, [this] { return reply.has_value(); });
+    filter = nullptr;
+    return std::exchange(reply, std::nullopt);
+}
+
+void SynthConnection::send(const p6::Bytes& message) {
+    if (out != nullptr && !message.empty()) out->send_message(message.data(), message.size());
+}
+
+void SynthConnection::received(const libremidi::message& m) {
+    if (m.bytes.empty() || m.bytes[0] != 0xF0) return;
+    auto parsed = p6::parse(p6::Bytes(m.bytes.begin(), m.bytes.end()));
+    {
+        const std::lock_guard lock(mutex);
+        if (!filter || reply || !filter(parsed)) return;
+        reply = std::move(parsed);
+    }
+    arrived.notify_one();
+}

@@ -1,0 +1,43 @@
+#pragma once
+#include "SynthTasks.h"
+#include <visage/ui.h>
+#include <visage/widgets.h>
+
+class ProgressBar : public visage::Frame {
+public:
+    void draw(visage::Canvas& canvas) override;
+    void set(double newValue);
+private:
+    double value = 0;
+};
+
+// The contents of the window. It checks the tasks ten times a second instead of
+// being called from the worker thread.
+class MainView : public visage::Frame {
+public:
+    explicit MainView(SynthTasks& tasks);
+
+    // Returns true if the window may close now. Otherwise the job in progress is
+    // cancelled and whenIdle runs once the original sound is back.
+    bool requestClose(std::function<void()> whenIdle);
+
+    void draw(visage::Canvas& canvas) override;
+    void resized() override;
+
+private:
+    void update();
+    void refreshPorts();
+    void choosePort(visage::UiButton& button, const std::vector<std::string>& ports, std::string& chosen);
+
+    SynthTasks& tasks;
+    visage::Font font;
+    visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton;
+    ProgressBar progressBar;
+    visage::TextEditor logView;
+    std::string logText;
+    PortNames ports;
+    std::string input, output;
+    int ticks = 0;
+    std::function<void()> onIdle;
+    visage::EventTimer timer;
+};

@@ -18,6 +18,7 @@ public:
     std::array<ControlChange, 4> turnKnob(ParameterChange change); // returns what the synth transmits
 
     Program editBuffer;
+    Bytes globals; // parameter changes are ignored unless Param Rcv is NR, as it is at the start
     Program& stored(Slot slot);
 
     // Fault injection

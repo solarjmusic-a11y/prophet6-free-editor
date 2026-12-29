@@ -13,10 +13,11 @@ function(p6_warnings target)
   endif()
 endfunction()
 
-# Protocol library: no JUCE, no OS calls, no threads.
+# Protocol library: no OS calls, no threads.
 add_library(p6core STATIC
   core/src/SysEx.cpp core/src/Nrpn.cpp core/src/Program.cpp
-  core/src/Parameters.cpp core/src/SimulatedSynth.cpp core/src/ByteMapper.cpp)
+  core/src/Parameters.cpp core/src/SimulatedSynth.cpp core/src/ByteMapper.cpp
+  core/src/Backup.cpp)
 target_include_directories(p6core PUBLIC core/include)
 p6_warnings(p6core)
 
@@ -29,3 +30,8 @@ add_executable(p6tests tests/tests.cpp)
 target_link_libraries(p6tests PRIVATE p6core)
 p6_warnings(p6tests)
 add_test(NAME p6tests COMMAND p6tests)
+
+option(P6_BUILD_APP "Build the standalone app (downloads libremidi and Visage)" ON)
+if(P6_BUILD_APP)
+  add_subdirectory(app)
+endif()

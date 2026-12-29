@@ -1,0 +1,147 @@
+#include "MainView.h"
+#include <algorithm>
+#include <embedded/fonts.h>
+
+namespace {
+constexpr float kLabelWidth = 90, kRow = 30, kGap = 10;
+
+// Keeps the choice while that port exists; otherwise picks a Prophet-6 if there is one.
+void updateChoice(const std::vector<std::string>& ports, std::string& chosen) {
+    if (std::find(ports.begin(), ports.end(), chosen) != ports.end()) return;
+    chosen.clear();
+    for (const auto& p : ports)
+        if (p.find("Prophet 6") != std::string::npos || p.find("Prophet-6") != std::string::npos) chosen = p;
+}
+
+void enable(visage::UiButton& button, bool on) {
+    if (button.isActive() == on) return;
+    button.setActive(on);
+    button.setAlphaTransparency(on ? 1.0f : 0.35f);
+}
+} // namespace
+
+void ProgressBar::draw(visage::Canvas& canvas) {
+    canvas.setColor(0xff2b3037);
+    canvas.roundedRectangle(0, 0, width(), height(), height() / 2);
+    if (value <= 0) return;
+    canvas.setColor(0xffff9a3c);
+    canvas.roundedRectangle(0, 0, std::max(height(), width() * static_cast<float>(value)), height(), height() / 2);
+}
+
+void ProgressBar::set(double newValue) {
+    if (value == newValue) return;
+    value = newValue;
+    redraw();
+}
+
+MainView::MainView(SynthTasks& t)
+    : tasks(t), font(14, visage::fonts::Lato_Regular_ttf), inputButton("", font), outputButton("", font),
+      connectButton("Connect", font), backUpButton("Back up", font), mapButton("Map parameters", font),
+      cancelButton("Cancel", font), copyButton("Copy log", font) {
+    for (auto* b : {&inputButton, &outputButton, &connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton})
+        addChild(b);
+    addChild(progressBar);
+    logView.setFont(font);
+    logView.setMultiLine(true);
+    logView.setJustification(visage::Font::kTopLeft);
+    logView.setActive(false); // read-only
+    addChild(logView);
+
+    inputButton.onToggle() = [this](visage::Button*, bool) { choosePort(inputButton, ports.inputs, input); };
+    outputButton.onToggle() = [this](visage::Button*, bool) { choosePort(outputButton, ports.outputs, output); };
+    connectButton.onToggle() = [this](visage::Button*, bool) {
+        if (input.empty() || output.empty()) tasks.say("Choose both MIDI ports first.");
+        else tasks.connect(input, output);
+    };
+    backUpButton.onToggle() = [this](visage::Button*, bool) { tasks.backUp(); };
+    mapButton.onToggle() = [this](visage::Button*, bool) { tasks.mapParameters(); };
+    cancelButton.onToggle() = [this](visage::Button*, bool) {
+        if (!tasks.state().busy) return;
+        tasks.say("Cancelling...");
+        tasks.cancel();
+    };
+    copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
+
+    tasks.say("On the synth, open Globals and set MIDI SysEx to USB, MIDI Out to USB and Param Rcv to NR.");
+    tasks.say("Then choose the Prophet-6 ports and press Connect.");
+    timer.onTimerCallback() = [this] { update(); };
+    timer.startTimer(100);
+    update();
+}
+
+bool MainView::requestClose(std::function<void()> whenIdle) {
+    if (!tasks.state().busy) return true;
+    if (!onIdle) tasks.say("Finishing before closing...");
+    onIdle = std::move(whenIdle);
+    tasks.cancel();
+    return false;
+}
+
+void MainView::update() {
+    const auto s = tasks.state();
+    if (!s.busy && ticks++ % 10 == 0) refreshPorts(); // once a second, so plugging in just works
+
+    enable(inputButton, !s.busy);
+    enable(outputButton, !s.busy);
+    enable(connectButton, !s.busy);
+    enable(backUpButton, !s.busy && s.connected);
+    enable(mapButton, !s.busy && s.connected && s.backedUp);
+    enable(cancelButton, s.busy);
+    progressBar.set(s.progress);
+
+    const auto lines = tasks.takeLog();
+    for (const auto& line : lines) logText += line + "\n";
+    if (!lines.empty()) logView.setText(logText);
+
+    if (!s.busy && onIdle) std::exchange(onIdle, nullptr)();
+}
+
+void MainView::refreshPorts() {
+    auto found = listPorts();
+    if (found == ports && ticks > 1) return;
+    ports = std::move(found);
+    updateChoice(ports.inputs, input);
+    updateChoice(ports.outputs, output);
+    inputButton.setText(input.empty() ? "Choose a port" : input);
+    outputButton.setText(output.empty() ? "Choose a port" : output);
+}
+
+void MainView::choosePort(visage::UiButton& button, const std::vector<std::string>& names, std::string& chosen) {
+    visage::PopupMenu menu;
+    for (std::size_t i = 0; i < names.size(); ++i)
+        menu.addOption(static_cast<int>(i), names[i]).select(names[i] == chosen);
+    if (names.empty()) menu.addOption(-1, "No MIDI ports found").enable(false);
+    menu.onSelection() = [&button, &chosen, names](int id) {
+        if (id < 0 || id >= static_cast<int>(names.size())) return;
+        chosen = names[static_cast<std::size_t>(id)];
+        button.setText(chosen);
+    };
+    menu.show(&button);
+}
+
+void MainView::draw(visage::Canvas& canvas) {
+    canvas.setColor(0xff1b1e23);
+    canvas.fill(0, 0, width(), height());
+    canvas.setColor(0xffd8dce0);
+    canvas.text("From synth", font, visage::Font::kLeft, kGap + 4, kGap, kLabelWidth, kRow);
+    canvas.text("To synth", font, visage::Font::kLeft, kGap + 4, 2 * kGap + kRow, kLabelWidth, kRow);
+}
+
+void MainView::resized() {
+    const float w = width() - 2 * kGap;
+    float y = kGap;
+    for (auto* b : {&inputButton, &outputButton}) {
+        b->setBounds(kGap + kLabelWidth, y, w - kLabelWidth, kRow);
+        y += kRow + kGap;
+    }
+    const float each = (w - 4 * kGap) / 5;
+    float x = kGap;
+    for (auto* b : {&connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton}) {
+        b->setBounds(x, y, each, kRow);
+        x += each + kGap;
+    }
+    y += kRow + kGap;
+    progressBar.setBounds(kGap, y, w, 8);
+    y += 8 + kGap;
+    logView.setBounds(kGap, y, w, std::max(0.0f, height() - y - kGap));
+}

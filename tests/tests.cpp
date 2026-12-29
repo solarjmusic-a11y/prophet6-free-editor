@@ -1,3 +1,4 @@
+#include "p6/Backup.h"
 #include "p6/ByteMapper.h"
 #include "p6/SimulatedSynth.h"
 #include <algorithm>
@@ -43,6 +44,13 @@ struct SimLink : SynthLink {
         }
         return std::nullopt;
     }
+    std::optional<Program> requestProgram(Slot slot) override {
+        for (const auto& r : synth.receiveSysEx(makeProgramRequest(slot))) {
+            const auto m = parse(r);
+            if (m.type == MessageType::ProgramDump && m.slot == slot) return m.program;
+        }
+        return std::nullopt;
+    }
     void sendEditBuffer(const Program& p) override { ++writes; synth.receiveSysEx(makeEditBufferDump(p)); }
     SimulatedSynth& synth;
     int writes = 0;
@@ -77,8 +85,20 @@ static void messages() {
     m = parse(makeEditBufferDump(p));
     CHECK(m.type == MessageType::EditBufferDump && m.program == p);
 
-    m = parse({0xF0, 0x01, 0x2D, 0x0F, 0x02, 0x03, 0x0F, 0x00, 0xF7});
-    CHECK(m.type == MessageType::GlobalsDump && (m.globals == Bytes{0x32, 0x0F}));
+    // Replies captured from a Prophet-6 Module.
+    m = parse({0xF0, 0x7E, 0x0E, 0x06, 0x02, 0x01, 0x2D, 0x01, 0x00, 0x00, 0x01, 0x07, 0x05, 0xF7});
+    CHECK(m.type == MessageType::InquiryReply && m.channel == 14);
+    CHECK(m.versionMajor == 1 && m.versionMinor == 7 && m.versionPatch == 5);
+    m = parse({0xF0, 0x01, 0x2D, 0x0F, 0x0C, 0x32, 0x0F, 0x04, 0x01, 0x02, 0x01, 0x01, 0x01, 0x02, 0x01, 0x00, 0x01,
+               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x2F, 0x00, 0x00, 0x00, 0xF7});
+    CHECK(m.type == MessageType::GlobalsDump && m.globals.size() == 25);
+    CHECK(m.globals.at(kGlobalMidiChannel) == 15 && m.globals.at(kGlobalParamReceive) == kParamReceiveCc);
+
+    // The form described in the 2015 manual.
+    Bytes documented{0xF0, 0x01, 0x2D, 0x0F};
+    for (int i = 0; i < 25; ++i) { documented.push_back(0x02); documented.push_back(0x03); }
+    documented.push_back(0xF7);
+    CHECK(parse(documented).globals == Bytes(25, 0x32));
 }
 
 static void damagedMessages() {
@@ -146,10 +166,13 @@ static void names() {
 
 static void parameterTable() {
     std::set<std::string> ids;
+    std::set<int> offsets;
     int last = -1;
     for (const auto& p : programParameters()) {
         CHECK(p.nrpn > last && p.min < p.max && p.max <= 255);
         CHECK(ids.insert(p.id).second);
+        if (p.offset >= 0) CHECK(offsets.insert(p.offset).second && p.offset < static_cast<int>(kNameOffset));
+        else CHECK(p.nrpn == 169); // sequencer length, the only one not found yet
         CHECK(findParameter(p.nrpn) == &p);
         last = p.nrpn;
     }
@@ -163,7 +186,7 @@ static void simulator() {
     const auto inquiry = s.receiveSysEx(makeDeviceInquiry());
     CHECK(inquiry.size() == 1);
     const auto m = parse(inquiry.at(0));
-    CHECK(m.type == MessageType::InquiryReply && m.versionMajor == 1 && m.versionMinor == 6);
+    CHECK(m.type == MessageType::InquiryReply && m.versionMajor == 1 && m.versionMinor == 6 && m.versionPatch == 7);
 
     const auto p = randomProgram(5);
     s.receiveSysEx(makeProgramDump({4, 99}, p));
@@ -204,7 +227,8 @@ static void mapperReportsProblems() {
         CHECK(mapParameters(link, programParameters()).entries.empty() && link.writes == 0);
     }
     { // synth ignores parameter changes
-        SimulatedSynth s(ByteMap{});
+        SimulatedSynth s(inventedLayout());
+        s.globals[kGlobalParamReceive] = kParamReceiveCc;
         SimLink link(s);
         const auto r = mapParameters(link, programParameters());
         CHECK(r.restored);
@@ -212,12 +236,46 @@ static void mapperReportsProblems() {
     }
 }
 
+static void mapperCancel() {
+    SimulatedSynth s(inventedLayout());
+    s.editBuffer = randomProgram(8);
+    const auto before = s.editBuffer;
+    SimLink link(s);
+    const auto r = mapParameters(link, programParameters(), 3, [](int done, int) { return done < 5; });
+    CHECK(r.entries.size() == 5 && r.restored && s.editBuffer == before);
+}
+
+static void backup() {
+    SimulatedSynth s(inventedLayout());
+    s.stored({9, 99}) = randomProgram(10);
+    s.dropReplies = 2;
+    SimLink link(s);
+    const auto r = backupPrograms(link);
+    CHECK(r.complete() && r.saved == 1000 && link.writes == 0);
+    const auto split = splitSysEx(r.syx);
+    CHECK(split.messages.size() == 1000 && split.strayBytes == 0);
+    CHECK(parse(split.messages.back()).program == s.stored({9, 99}));
+
+    s.dropReplies = 100000;
+    const auto silent = backupPrograms(link);
+    CHECK(!silent.complete() && silent.saved == 0 && silent.failed.size() == 3); // gives up early
+
+    s.dropReplies = 3; // one program lost for good: reported, never hidden
+    const auto partial = backupPrograms(link);
+    CHECK(!partial.complete() && partial.saved == 999 && partial.failed.size() == 1);
+
+    s.dropReplies = 0;
+    const auto cancelled = backupPrograms(link, 3, [](int done, int) { return done < 10; });
+    CHECK(!cancelled.complete() && cancelled.saved == 10);
+}
+
 int main() {
     const std::pair<const char*, std::function<void()>> tests[] = {
         {"packing", packing}, {"messages", messages}, {"damaged messages", damagedMessages},
         {"splitting", splitting}, {"nrpn", nrpn}, {"names", names}, {"parameter table", parameterTable},
         {"simulator", simulator}, {"mapper finds layout", mapperFindsLayout},
-        {"mapper reports problems", mapperReportsProblems}};
+        {"mapper reports problems", mapperReportsProblems},
+        {"mapper cancel", mapperCancel}, {"backup", backup}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

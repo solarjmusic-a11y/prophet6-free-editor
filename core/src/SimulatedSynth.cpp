@@ -9,6 +9,8 @@ SimulatedSynth::SimulatedSynth(ByteMap map)
     : layout(std::move(map)), memory(static_cast<std::size_t>(kNumBanks * kProgramsPerBank)) {
     for (std::size_t i = 0; i < memory.size(); ++i) memory[i].setName("Program " + std::to_string(i));
     editBuffer = memory[0];
+    globals.assign(25, 0);
+    globals[kGlobalParamReceive] = kParamReceiveNrpn;
 }
 
 Program& SimulatedSynth::stored(Slot s) {
@@ -20,11 +22,16 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
     const auto m = parse(bytes);
     Bytes reply;
     switch (m.type) {
-        case MessageType::DeviceInquiry: // reports OS 1.6
-            reply = {0xF0, 0x7E, 0x00, 0x06, 0x02, kDsiId, kProphet6Id, 0x01, 0x00, 0x00, 0x61, 0xF7};
+        case MessageType::DeviceInquiry: // reports OS 1.6.7
+            reply = {0xF0, 0x7E, 0x00, 0x06, 0x02, kDsiId, kProphet6Id, 0x01, 0x00, 0x00, 1, 6, 7, 0xF7};
             break;
         case MessageType::ProgramRequest: reply = makeProgramDump(m.slot, stored(m.slot)); break;
         case MessageType::EditBufferRequest: reply = makeEditBufferDump(editBuffer); break;
+        case MessageType::GlobalsRequest:
+            reply = {0xF0, kDsiId, kProphet6Id, 0x0F};
+            reply.insert(reply.end(), globals.begin(), globals.end());
+            reply.push_back(0xF7);
+            break;
         case MessageType::EditBufferDump: editBuffer = m.program; break;
         case MessageType::ProgramDump:
             // ASSUMED: writes to the permanent factory banks (5-9) are silently ignored.
@@ -39,6 +46,7 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
 }
 
 void SimulatedSynth::receive(ControlChange cc) {
+    if (globals.at(kGlobalParamReceive) != kParamReceiveNrpn) return;
     if (const auto change = decoder.process(cc)) apply(*change);
 }
 

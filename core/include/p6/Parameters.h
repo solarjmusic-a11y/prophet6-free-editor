@@ -6,6 +6,7 @@ namespace p6 {
 struct Parameter {
     int nrpn;
     int min, max;
+    int offset;        // position in Program::data, or -1 if unknown
     const char* id;    // stable: used for DAW automation, so never rename one
     const char* name;
 };

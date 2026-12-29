@@ -84,8 +84,15 @@ Message parse(const Bytes& m) {
         // is checked, so extra version bytes in newer firmware are accepted.
         else if (m.size() >= 12 && m[3] == 0x06 && m[4] == 0x02 && m[5] == kDsiId && m[6] == kProphet6Id) {
             r.type = MessageType::InquiryReply;
-            r.versionMajor = m[10] & 0x0F;
-            r.versionMinor = (m[10] >> 4) & 0x07;
+            r.channel = m[2];
+            if (m.size() == 14) { // seen on hardware: major, minor, patch
+                r.versionMajor = m[10];
+                r.versionMinor = m[11];
+                r.versionPatch = m[12];
+            } else { // the 2015 manual: both packed in one byte
+                r.versionMajor = m[10] & 0x0F;
+                r.versionMinor = (m[10] >> 4) & 0x07;
+            }
         }
         return r;
     }
@@ -115,12 +122,16 @@ Message parse(const Bytes& m) {
             if (readProgram(m, 4, r.program)) r.type = MessageType::EditBufferDump;
             break;
         case cmdGlobalsDump: {
-            // Nibbles, low first. Newer firmware has more globals than the 25
-            // in the 2015 manual, so any even count is accepted.
+            // Real hardware sends one byte per parameter. The 2015 manual says
+            // 50 nibbles, low first, so exactly that form is accepted too.
             const std::size_t n = m.size() - 5;
-            if (n == 0 || n % 2 != 0) break;
-            if (std::any_of(m.begin() + 4, m.end() - 1, [](std::uint8_t b) { return b > 0x0F; })) break;
-            for (std::size_t i = 0; i < n; i += 2) r.globals.push_back(u8(m[4 + i] | (m[5 + i] << 4)));
+            if (n == 0) break;
+            const bool nibbles = n == 50 && std::none_of(m.begin() + 4, m.end() - 1,
+                                                         [](std::uint8_t b) { return b > 0x0F; });
+            if (nibbles)
+                for (std::size_t i = 0; i < n; i += 2) r.globals.push_back(u8(m[4 + i] | (m[5 + i] << 4)));
+            else
+                r.globals.assign(m.begin() + 4, m.end() - 1);
             r.type = MessageType::GlobalsDump;
             break;
         }

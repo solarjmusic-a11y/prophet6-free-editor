@@ -31,13 +31,18 @@ MapEntry mapOne(SynthLink& link, const Parameter& param, int attempts) {
 }
 } // namespace
 
-MapReport mapParameters(SynthLink& link, const std::vector<Parameter>& parameters, int attempts) {
+MapReport mapParameters(SynthLink& link, const std::vector<Parameter>& parameters, int attempts,
+                        const Progress& progress) {
     MapReport report;
     // Without a copy of the current sound we could not restore it, so change nothing.
     const auto original = readEditBuffer(link, attempts);
     if (!original) return report;
 
-    for (const auto& p : parameters) report.entries.push_back(mapOne(link, p, attempts));
+    for (const auto& p : parameters) {
+        if (progress && !progress(static_cast<int>(report.entries.size()), static_cast<int>(parameters.size()))) break;
+        report.entries.push_back(mapOne(link, p, attempts));
+        if (report.entries.back().status == MapStatus::NoResponse) break; // connection lost
+    }
 
     for (int i = 0; i < attempts && !report.restored; ++i) {
         link.sendEditBuffer(*original);

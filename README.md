@@ -3,11 +3,14 @@
 A free and open source editor and librarian for the Sequential Prophet-6, for macOS and Windows.
 Planned formats: VST3, AU (macOS) and standalone.
 
-**Status: early development.** Only the protocol library exists so far. There is no app or plugin to install yet.
+**Status: early development.** The standalone app can connect to a synth, back up all programs and find where each
+parameter is stored. Connecting and backing up work on a real synth. There is no sound editor or plugin so far.
 
 ## Build and test
 
-You need CMake 3.22 or newer and a C++17 compiler.
+You need CMake 3.22 or newer and a C++17 compiler. The first run downloads the libraries below.
+You do not need the full Xcode; Apple's Command Line Tools are enough.
+Add `-DP6_BUILD_APP=OFF` to build only the protocol library and its tests.
 
 ```
 cmake -S . -B build
@@ -20,9 +23,16 @@ ctest --test-dir build -C Release --output-on-failure
 ## Layout
 
 - `core/`: SysEx, NRPN and program handling, a simulated synth, and the tool that finds where each parameter is stored
-- `tests/`: automated tests, which need no hardware
+- `app/`: the MIDI connection, the jobs that use it, and the standalone app
+- `tests/`: automated tests, which need no hardware. The MIDI test runs on macOS only
 - `tools/`: command-line tools
 - `docs/protocol.md`: what we know about the Prophet-6 format, and what is still unconfirmed
+
+## Libraries
+
+- [libremidi](https://github.com/celtera/libremidi): MIDI input and output
+- [Visage](https://github.com/VitalAudio/visage): window and controls
+- [CLAP](https://github.com/free-audio/clap) and [clap-wrapper](https://github.com/free-audio/clap-wrapper): planned for the VST3 and AU versions
 
 ## Licence
 
