@@ -33,7 +33,7 @@ endif()
 # Projects find the AU by its codes, so they must never change.
 make_clapfirst_plugins(
   TARGET_NAME p6editor IMPL_TARGET p6plugin ENTRY_SOURCE Entry.cpp
-  OUTPUT_NAME "Prophet-6 Editor" BUNDLE_IDENTIFIER org.prophet6editor.plugin BUNDLE_VERSION ${PROJECT_VERSION}
+  OUTPUT_NAME "Prophet-6 FREE Editor" BUNDLE_IDENTIFIER org.prophet6editor.plugin BUNDLE_VERSION ${PROJECT_VERSION}
   COPY_AFTER_BUILD ${P6_INSTALL_PLUGINS} PLUGIN_FORMATS ${formats}
   ASSET_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins"
   AUV2_MANUFACTURER_NAME "Prophet-6 Editor project" AUV2_MANUFACTURER_CODE "P6Ed" AUV2_SUBTYPE_CODE "p6ed" AUV2_INSTRUMENT_TYPE "aumu")

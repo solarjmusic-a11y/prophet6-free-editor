@@ -21,7 +21,7 @@ constexpr int kWidth = 760, kHeight = 700;
 const char* const features[] = {CLAP_PLUGIN_FEATURE_INSTRUMENT, nullptr};
 // Projects find the plugin by its id, so the id must never change.
 const clap_plugin_descriptor descriptor = {
-    CLAP_VERSION, "org.prophet6editor.plugin", "Prophet-6 Editor", "Prophet-6 Editor project",
+    CLAP_VERSION, "org.prophet6editor.plugin", "Prophet-6 FREE Editor", "Prophet-6 Editor project",
     "https://github.com/solarjmusic-a11y/prophet6-free-editor", "", "", P6_VERSION,
     "Editor for the Sequential Prophet-6", features};
 

@@ -13,7 +13,7 @@ and a click on the number lets you type a value.
 
 ## In a DAW
 
-Use the plugin rather than the standalone app next to a DAW. Put it on a MIDI track as an instrument: it plays the synth
+Use the plugin, called Prophet-6 FREE Editor, rather than the standalone app next to a DAW. Put it on a MIDI track as an instrument: it plays the synth
 with the notes of that track, and edits it over the same connection. The sound itself comes from the synth, so record it
 from your audio interface. The plugin's own output is silent.
 
