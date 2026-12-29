@@ -91,6 +91,7 @@ bool SynthConnection::portsPresent() const {
 }
 
 void SynthConnection::close() {
+    bank = -1;
     in.reset(); // first, so no message arrives while the rest goes away
     const std::lock_guard lock(outMutex);
     releaseHeld();
@@ -178,6 +179,7 @@ std::optional<p6::Program> SynthConnection::requestProgram(p6::Slot slot) {
 void SynthConnection::selectProgram(p6::Slot slot) {
     if (!slot.valid()) return;
     const int ch = channel;
+    bank = slot.bank;
     send({static_cast<std::uint8_t>(0xB0 | ch), p6::kBankSelect, static_cast<std::uint8_t>(slot.bank)});
     send({static_cast<std::uint8_t>(0xC0 | ch), static_cast<std::uint8_t>(slot.program)});
 }
@@ -248,8 +250,11 @@ void SynthConnection::received(const libremidi::message& m) {
         SynthEvent event;
         if (kind == 0xC0) {
             event.programChanged = true;
+            const p6::Slot slot{bank, m.bytes.size() > 1 ? m.bytes[1] : -1};
+            if (slot.valid()) event.slot = slot;
         } else {
             if (m.bytes.size() != 3) return;
+            if (m.bytes[1] == p6::kBankSelect) bank = m.bytes[2];
             const auto change = decoder.process({m.bytes[1], m.bytes[2]});
             if (!change) return;
             event.change = *change;

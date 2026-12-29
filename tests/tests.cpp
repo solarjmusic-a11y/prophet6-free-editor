@@ -473,6 +473,16 @@ static void library() {
     CHECK(count("") == 3 && count("  ") == 3 && count("BASS") == 1 && count("bra") == 1 && count("nothing") == 0);
     CHECK(count("ss b") == 2);    // each word anywhere
     CHECK(count("big bass") == 0); // but all of them
+    auto edited = brass;
+    edited.data[3] ^= 1;
+    CHECK(findOrigin(found, edited) == &found.entries[0] && findOrigin(found, randomProgram(9)) == nullptr);
+    CHECK(findOrigin(found, pad) == nullptr); // has no slot
+    auto twins = found;
+    twins.entries.push_back({Slot{1, 1}, brass});
+    CHECK(findOrigin(twins, edited) == nullptr);
+    twins.entries.back().program.data[200] ^= 1; // a little different
+    CHECK(findOrigin(twins, edited) == &twins.entries[0]);
+
     CHECK(count("407") == 1 && count("40 brass") == 1 && count("7") == 2);
 }
 

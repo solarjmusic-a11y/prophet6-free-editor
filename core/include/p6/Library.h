@@ -20,4 +20,8 @@ std::string slotText(Slot slot); // "000" to "999", as on the synth's display
 // Each word of the search must be in the name or the program number. Case does not matter.
 bool matches(const LibraryEntry& entry, const std::string& search);
 
+// The entry this sound most likely came from, even if it has been edited since: the one with the
+// same name and the fewest differences. Null if there is none, or if several are equally close.
+const LibraryEntry* findOrigin(const Library& library, const Program& sound);
+
 } // namespace p6

@@ -289,10 +289,13 @@ int main() {
         LibraryView view(font, folder);
         view.setBounds(0, 0, 740, 350);
         std::vector<std::string> played;
-        int putBack = 0;
+        int back = 0, kept = 0;
+        bool possible = true;
+        std::optional<p6::Slot> backTo;
         std::optional<p6::Slot> slot;
-        view.onAudition = [&](const p6::Program& p, std::optional<p6::Slot> from) { played.push_back(p.name()); slot = from; };
-        view.onPutBack = [&] { ++putBack; };
+        view.onPlay = [&](const p6::Program& p, std::optional<p6::Slot> from) { if (possible) { played.push_back(p.name()); slot = from; } return possible; };
+        view.onBack = [&](std::optional<p6::Slot> to) { ++back; backTo = to; return true; };
+        view.onKeep = [&] { ++kept; return true; };
         check(view.status().find("No backup yet") == 0, "without backups the library says what to do");
 
         write(folder / "old.syx", 5, "Old", 2);
@@ -304,13 +307,66 @@ int main() {
         const float row = 22, column = (740 - 20) / 4.0f; // four columns fit
         list.processMouseDown(at(column * 1.5f, row * 2.5f, 1));
         check(list.selected() && list.selected()->program.name() == "New 9", "a click selects");
-        list.processMouseDown(at(column * 1.5f, row * 2.5f, 2));
-        check(played.empty(), "nothing can be auditioned without a synth");
-        view.allow(true, false);
-        list.processMouseDown(at(column * 1.5f, row * 2.5f, 2));
-        check(played == std::vector<std::string>{"New 9"} && slot == p6::Slot({0, 9}), "a double-click auditions");
-        list.processMouseDown(at(column * 2.5f, row * 2.5f, 2));
-        check(played.size() == 1 && list.selected()->program.name() == "New 10", "but not the neighbour of the first click");
+        check(played.empty(), "nothing can be played without a synth");
+
+        const auto stored = [&](int i) { p6::Program p; p.setName("New " + std::to_string(i)); return p; };
+        LibraryView::Synth synth;
+        synth.connected = synth.ready = true;
+        synth.sound = stored(5);
+        view.update(synth);
+        check(view.original().name() == "005 New 5" && !view.original().button().isVisible() && list.selected()->slot == p6::Slot({0, 5}),
+              "the current sound is mine, with the number found by its name");
+        synth.sound->data[3] ^= 1;
+        view.update(synth);
+        check(view.original().name() == "005 New 5 (edited)", "and so it says if it was edited");
+        const auto mine = *synth.sound;
+        list.processMouseDown(at(column * 1.5f, row * 2.5f, 1));
+        check(played == std::vector<std::string>{"New 9"} && slot == p6::Slot({0, 9}), "one click plays");
+        list.processMouseDown(at(column * 2.5f, row * 2.5f, 1));
+        list.processMouseDown(at(column * 3.5f, row * 2.5f, 1));
+        check(played.size() == 1, "clicks wait while a program is loading");
+        synth.ready = false;
+        view.update(synth);
+        check(played.size() == 1 && list.selected()->program.name() == "New 11", "the last one is highlighted already");
+        synth.ready = true;
+        view.update(synth);
+        check(played.size() == 2 && played.back() == "New 11", "and only that one plays");
+        const auto trial = [&](int i) {
+            synth.sound = stored(i);
+            synth.slot = p6::Slot{i / 100, i % 100};
+            synth.trial = SynthTasks::Trial{{mine, {}}, {stored(i), synth.slot}};
+            view.update(synth);
+        };
+        trial(11);
+        check(view.original().name() == "005 New 5 (edited)" && view.original().button().isVisible(), "my sound stays on screen");
+        check(view.trying().caption() == "TRYING" && view.trying().name() == "011 New 11" && view.trying().button().isVisible(), "next to the one being tried");
+
+        visage::KeyEvent key(visage::KeyCode::Down, 0, true);
+        check(list.keyPress(key) && played.back() == "New 15", "an arrow key plays the next one");
+        trial(15);
+        check(!list.keyPress(visage::KeyEvent(visage::KeyCode::Space, 0, true)) && !list.keyPress(visage::KeyEvent(visage::KeyCode::Down, visage::kModifierShift, true)),
+              "other keys are left to the host");
+        synth.trial->asking = true;
+        list.processMouseDown(at(5, 5));
+        view.update(synth);
+        check(list.selected()->program.name() == "New 15" && view.trying().caption().find("KEEP IT") != std::string::npos && view.trying().name() == "015 New 15 (edited)",
+              "a refused program is not highlighted, and the view asks about the edits");
+        view.original().button().onToggle().callback(nullptr, false);
+        check(back == 1 && backTo == p6::Slot({0, 5}), "back, with the number found");
+        trial(15);
+        view.trying().button().onToggle().callback(nullptr, false);
+        check(kept == 1, "keep");
+        synth.trial.reset();
+        view.update(synth);
+        check(view.original().name() == "015 New 15" && !view.trying().button().isVisible(), "then the tried one is mine");
+        possible = false;
+        const auto count = played.size();
+        list.processMouseDown(at(5, 5));
+        possible = true;
+        view.update(synth);
+        check(played.size() == count + 1, "what is not possible yet is tried again");
+        view.update({});
+        check(!view.original().button().isVisible() && view.original().name() == "Not connected", "without a synth there is no sound");
 
         list.setYPosition(row * 100);
         list.processMouseDown(at(5, 5));
@@ -351,14 +407,16 @@ int main() {
         check(view.status().find("No Prophet-6 programs") == 0, "a file without programs is refused");
         list.processMouseDown(at(5, 5));
         check(list.selected() && list.selected()->program.name() == "Dropped 0", "and the old list stays");
-        list.processMouseDown(at(5, 5, 2));
+        view.update(synth);
+        list.processMouseDown(at(5, 5));
         check(played.back() == "Dropped 0" && !slot, "the program numbers of a dropped file are not used");
         view.dropFiles({pathText(folder / "old.syx")});
+        synth.sound->data[9] ^= 1; // anything new
+        view.update(synth);
         list.processMouseDown(at(5, 5));
-        list.processMouseDown(at(5, 5, 2));
         check(played.back() == "Old 0" && slot == p6::Slot({0, 0}), "those of an older backup are");
         fs::remove_all(folder);
-        check(putBack == 0, "nothing was put back by itself");
+        check(back == 1 && kept == 1, "nothing was put back or kept by itself");
     }
 
     {

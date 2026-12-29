@@ -80,8 +80,9 @@ MainView::MainView(SynthTasks& t, bool host)
         viewButton.setText(showLibrary ? "Controls" : "Library");
         if (showLibrary) library.refresh();
     };
-    library.onAudition = [this](const p6::Program& program, std::optional<p6::Slot> slot) { tasks.audition(program, slot); };
-    library.onPutBack = [this] { tasks.endAudition(); };
+    library.onPlay = [this](const p6::Program& program, std::optional<p6::Slot> slot) { return tasks.audition(program, slot); };
+    library.onBack = [this](std::optional<p6::Slot> slot) { return tasks.goBack(slot); };
+    library.onKeep = [this] { return tasks.keepTrial(); };
     copyButton.onToggle() = [this](visage::Button*, bool) { setClipboardText(logText); };
 
     std::tie(input, output) = tasks.ports(); // after the window was closed and opened again
@@ -108,7 +109,7 @@ void MainView::update() {
     enable(backUpButton, !s.busy && s.connected);
     enable(mapButton, !s.busy && s.connected && s.backedUp);
     enable(cancelButton, s.busy);
-    library.allow(s.canAudition, s.connected && !s.busy && s.auditioning);
+    library.update({s.connected, s.canAudition, s.slot, tasks.sound(), tasks.trial()});
     if (std::exchange(wasBusy, s.busy) && !s.busy && library.isVisible()) library.refresh(); // there may be a new backup
     progressBar.set(s.progress);
     if (const char* clock = tasks.clock().isOn() ? "Clock: on" : "Clock: off"; clockText != clock) clockButton.setText(clockText = clock);

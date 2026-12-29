@@ -28,6 +28,22 @@ std::string slotText(Slot slot) {
     return std::string(3 - std::min<std::size_t>(3, number.size()), '0') + number;
 }
 
+const LibraryEntry* findOrigin(const Library& library, const Program& sound) {
+    const LibraryEntry* best = nullptr;
+    std::size_t fewest = kProgramSize + 1;
+    const auto name = sound.name();
+    for (const auto& entry : library.entries) {
+        if (!entry.slot || entry.program.name() != name) continue;
+        std::size_t differences = 0;
+        for (std::size_t i = 0; i < kProgramSize; ++i) differences += entry.program.data[i] != sound.data[i];
+        if (differences == fewest) best = nullptr;
+        if (differences >= fewest) continue;
+        fewest = differences;
+        best = &entry;
+    }
+    return best;
+}
+
 bool matches(const LibraryEntry& entry, const std::string& search) {
     const auto name = lower(entry.program.name()), number = entry.slot ? slotText(*entry.slot) : std::string{};
     std::istringstream words(lower(search));
