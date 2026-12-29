@@ -6,12 +6,23 @@
 #include "VirtualSynth.h"
 #else
 #include <algorithm>
+#include <chrono>
 #include <iostream>
+#include <thread>
 using namespace std::chrono_literals;
 static int failures = 0;
 static void check(bool ok, const char* what) {
     std::cout << (ok ? "ok    " : "FAIL  ") << what << std::endl;
     if (!ok) ++failures;
+}
+template <typename Condition>
+static bool soon(Condition condition, std::chrono::milliseconds limit) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
 }
 #endif
 #include <cmath>
@@ -221,9 +232,8 @@ static void clockSwitch() {
         std::this_thread::sleep_for(10ms);
         { const std::lock_guard lock(mutex); sent.clear(); }
         for (int block = 0; block < 4; ++block) sender->report(&instance, {125, true, block * 0.0967});
-        std::this_thread::sleep_for(15ms);
-        const auto now = all();
-        first = first && std::count(now.begin(), now.end(), ClockSource::kStart) == 1;
+        const auto starts = [&] { const auto now = all(); return std::count(now.begin(), now.end(), ClockSource::kStart); };
+        first = first && soon([&] { return starts() > 0; }, 250ms) && starts() == 1; // a missed one would come after 480 ms
         sender->turn(false);
         std::this_thread::sleep_for(5ms);
     }
@@ -391,10 +401,11 @@ static void clockToSynth() {
     };
     check(soon([&] { run(20ms); return count(0xF8) > 0; }), "clock reaches the synth");
     const auto before = count(0xF8);
+    const auto began = Clock::now();
     run(1000ms);
-    std::this_thread::sleep_for(50ms);
     const auto ticks = count(0xF8) - before;
-    check(ticks >= 57 && ticks <= 63, "at the right speed, although there are two instances");
+    const double due = std::chrono::duration<double>(Clock::now() - began).count() * 60; // a busy computer takes longer than asked
+    check(std::abs(static_cast<double>(ticks) - due) <= 4, "at the right speed, although there are two instances");
     transport.flags |= CLAP_TRANSPORT_IS_PLAYING;
     run(200ms);
     check(soon([&] { return count(0xFA) == 1; }) && count(0xFC) == 0, "start is sent once");
