@@ -1,4 +1,5 @@
 #pragma once
+#include "SoundPanel.h"
 #include "SynthTasks.h"
 #include <visage/ui.h>
 #include <visage/widgets.h>
@@ -34,6 +35,7 @@ private:
     visage::Font font;
     visage::UiButton inputButton, outputButton, connectButton, backUpButton, mapButton, cancelButton, copyButton;
     ProgressBar progressBar;
+    SoundPanel panel;
     visage::TextEditor logView;
     std::string logText, soundText;
     std::optional<p6::Program> sound;

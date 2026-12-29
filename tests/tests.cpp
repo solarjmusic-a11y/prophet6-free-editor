@@ -2,6 +2,7 @@
 #include "p6/ByteMapper.h"
 #include "p6/LiveSync.h"
 #include "p6/SimulatedSynth.h"
+#include "p6/Values.h"
 #include <algorithm>
 #include <cstdio>
 #include <functional>
@@ -380,6 +381,34 @@ static void liveRandom() {
     }
 }
 
+static void values() {
+    for (const auto& p : programParameters()) {
+        const int d = defaultValue(p);
+        CHECK(d >= p.min && d <= p.max);
+        if (const auto* names = valueNames(p)) CHECK(p.min == 0 && static_cast<int>(names->size()) == p.max + 1);
+        for (int v = p.min; v <= p.max; ++v) CHECK(parseValue(p, valueText(p, v)) == v); // typing what is shown changes nothing
+    }
+    const auto& amount = *findParameter(77);
+    CHECK(valueText(amount, 0) == "-127" && valueText(amount, 127) == "0" && valueText(amount, 254) == "+127");
+    CHECK(parseValue(amount, " -5 ") == 122 && parseValue(amount, "5") == 132 && parseValue(amount, "-999") == 0);
+    const auto& cutoff = *findParameter(45);
+    CHECK(parseValue(cutoff, "300") == 164 && parseValue(cutoff, "-3") == 0 && parseValue(cutoff, "99999999999") == 164);
+    CHECK(!parseValue(cutoff, "") && !parseValue(cutoff, "-") && !parseValue(cutoff, "abc") && !parseValue(cutoff, "1.5") && !parseValue(cutoff, "12x"));
+    CHECK(valueText(*findParameter(47), 1) == "Half" && parseValue(*findParameter(47), "full") == 2);
+}
+
+static void dragging() {
+    const auto& cutoff = *findParameter(45);
+    ValueDrag d;
+    d.start(0);
+    CHECK(d.move(cutoff, 1000, false) == 164 && d.move(cutoff, -5000, false) == 0);
+    d.start(100);
+    for (int i = 0; i < 100; ++i) d.move(cutoff, 0.1f, false); // slow movement adds up
+    CHECK(d.move(cutoff, 0, false) == 108);
+    d.start(100);
+    CHECK(d.move(cutoff, 2, true) == 100 && d.move(cutoff, 4, true) == 101); // 6 pixels for one fine step
+}
+
 int main() {
     const std::pair<const char*, std::function<void()>> tests[] = {
         {"packing", packing}, {"messages", messages}, {"damaged messages", damagedMessages},
@@ -388,7 +417,7 @@ int main() {
         {"mapper reports problems", mapperReportsProblems},
         {"mapper cancel", mapperCancel}, {"backup", backup},
         {"live edits", liveEdits}, {"live synth changes", liveSynthChanges},
-        {"live confirmation", liveConfirmation}, {"live random", liveRandom}};
+        {"live confirmation", liveConfirmation}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

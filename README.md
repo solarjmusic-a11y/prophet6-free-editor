@@ -4,8 +4,12 @@ A free and open source editor and librarian for the Sequential Prophet-6, for ma
 Planned formats: VST3, AU (macOS) and standalone.
 
 **Status: early development.** The standalone app can connect to a synth, back up all programs and find where each
-parameter is stored. It also follows the current sound live, but there are no controls to edit it yet, and no plugin.
-Connecting, backing up and reading the current sound work on a real synth.
+parameter is stored. It also follows the current sound live and has
+the first controls to edit it: the low-pass filter and its envelope. There is no plugin so far.
+Connecting, backing up and following changes made on the synth work on a real synth. Editing from the app is not checked on one yet.
+
+Drag a knob up or right, with Shift for fine steps. The mouse wheel moves one step, a double-click resets,
+and a click on the number lets you type a value.
 
 ## Build and test
 

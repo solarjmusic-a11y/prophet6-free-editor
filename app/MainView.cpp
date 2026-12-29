@@ -39,10 +39,12 @@ void ProgressBar::set(double newValue) {
 MainView::MainView(SynthTasks& t)
     : tasks(t), font(14, visage::fonts::Lato_Regular_ttf), inputButton("", font), outputButton("", font),
       connectButton("Connect", font), backUpButton("Back up", font), mapButton("Map parameters", font),
-      cancelButton("Cancel", font), copyButton("Copy log", font) {
+      cancelButton("Cancel", font), copyButton("Copy log", font),
+      panel(font, [&t](p6::ParameterChange change) { return t.edit(change); }) {
     for (auto* b : {&inputButton, &outputButton, &connectButton, &backUpButton, &mapButton, &cancelButton, &copyButton})
         addChild(b);
     addChild(progressBar);
+    addChild(panel);
     logView.setFont(font);
     logView.setMultiLine(true);
     logView.setJustification(visage::Font::kTopLeft);
@@ -99,10 +101,11 @@ void MainView::update() {
     if (!s.busy && onIdle) std::exchange(onIdle, nullptr)();
 }
 
-// The name of the current sound and the last parameter that changed, until there is a panel.
+// The panel, the name of the current sound and the last parameter that changed.
 void MainView::showSound(const SynthTasks::State& state) {
     // The connection may come back between the two calls, so go by the state alone.
     auto now = state.connected ? tasks.sound() : std::nullopt;
+    panel.show(now);
     std::string line = "Not connected";
     if (state.connected) line = now ? "Live: " + now->name() : "Reading the sound...";
     if (now && sound) {
@@ -112,7 +115,7 @@ void MainView::showSound(const SynthTasks::State& state) {
                 if (p.offset < 0) continue;
                 const auto at = static_cast<std::size_t>(p.offset);
                 if (now->data[at] != sound->data[at])
-                    line = "Live: " + now->name() + "    " + p.name + " " + std::to_string(now->data[at]);
+                    line = "Live: " + now->name() + "    " + p.name + ": " + p6::valueText(p, now->data[at]);
             }
         }
     }
@@ -171,5 +174,7 @@ void MainView::resized() {
     y += kRow + kGap;
     progressBar.setBounds(kGap, y, w, 8);
     y += 8 + kGap;
-    logView.setBounds(kGap, y, w, std::max(0.0f, height() - y - kGap));
+    const float rest = std::max(0.0f, height() - y - kGap), panelHeight = std::max(0.0f, rest - kGap) * 0.7f;
+    panel.setBounds(kGap, y, w, panelHeight);
+    logView.setBounds(kGap, y + panelHeight + kGap, w, std::max(0.0f, rest - panelHeight - kGap));
 }

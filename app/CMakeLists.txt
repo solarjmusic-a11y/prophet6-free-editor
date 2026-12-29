@@ -25,8 +25,11 @@ if(WIN32)
   target_compile_definitions(p6app PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 endif()
 
-add_executable(Prophet6Editor WIN32 MACOSX_BUNDLE Main.cpp MainView.cpp)
-target_link_libraries(Prophet6Editor PRIVATE p6app visage VisageEmbeddedFonts)
+add_library(p6ui STATIC Controls.cpp SoundPanel.cpp MainView.cpp)
+target_link_libraries(p6ui PUBLIC p6app visage VisageEmbeddedFonts)
+
+add_executable(Prophet6Editor WIN32 MACOSX_BUNDLE Main.cpp)
+target_link_libraries(Prophet6Editor PRIVATE p6ui)
 set_target_properties(Prophet6Editor PROPERTIES
   OUTPUT_NAME "Prophet-6 Editor"
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<1:bin>"
@@ -34,6 +37,11 @@ set_target_properties(Prophet6Editor PROPERTIES
   MACOSX_BUNDLE_GUI_IDENTIFIER org.prophet6editor.app
   MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
   MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+
+# The controls, without opening a window.
+add_executable(p6uitest ../tests/uitest.cpp)
+target_link_libraries(p6uitest PRIVATE p6ui)
+add_test(NAME p6uitest COMMAND p6uitest)
 
 # End-to-end test over virtual MIDI ports, which Windows does not offer.
 if(APPLE)
