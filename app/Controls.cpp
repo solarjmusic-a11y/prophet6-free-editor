@@ -26,6 +26,10 @@ void Control::show(std::optional<int> newValue) {
     redraw();
 }
 
+void Control::showFrom(const std::optional<p6::Program>& sound) {
+    show(sound ? std::optional<int>(sound->data.at(static_cast<std::size_t>(parameter.offset))) : std::nullopt);
+}
+
 bool Control::change(int newValue) {
     if (!value) return false;
     newValue = std::clamp(newValue, parameter.min, parameter.max);

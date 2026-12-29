@@ -1,7 +1,9 @@
 // Works the controls the way the mouse and keyboard would, without a window.
+#include "OscillatorSection.h"
 #include "SoundPanel.h"
 #include <embedded/fonts.h>
 #include <iostream>
+#include <map>
 
 static int failures = 0;
 static void check(bool ok, const char* what) {
@@ -178,6 +180,72 @@ int main() {
         if (menu) menu->optionSelected(visage::PopupMenu("Off", 0), nullptr);
         check(menu && edits.size() == count && selector.shown() == 1, "an old menu cannot change the next sound");
         if (menu) menu->timerCallback();
+        window.setEventHandler(nullptr);
+    }
+
+    {
+        Focus focus;
+        visage::Frame window;
+        OscillatorSection section(font, edit);
+        window.addChild(section);
+        window.setEventHandler(&focus.handler);
+        window.setBounds(0, 0, 740, 350);
+        section.setBounds(0, 0, 740, 350);
+        std::vector<Control*> controls;
+        for (auto* child : section.children())
+            if (auto* c = dynamic_cast<Control*>(child)) controls.push_back(c);
+
+        bool inside = true, apart = true;
+        for (auto* a : controls) {
+            inside = inside && a->x() >= 0 && a->y() >= 0 && a->right() <= section.width() && a->bottom() <= section.height();
+            for (auto* b : controls)
+                apart = apart && (a == b || a->right() <= b->x() || b->right() <= a->x() || a->bottom() <= b->y() || b->bottom() <= a->y());
+        }
+        check(inside && apart, "the oscillator controls fit and do not overlap");
+
+        // Changes each control by one step, the way each kind is used.
+        const auto use = [&](Control* c) {
+            const float x = c->width() / 2, y = c->height() * 0.4f;
+            if (dynamic_cast<Knob*>(c)) {
+                auto turn = at(x, y);
+                turn.precise_wheel_delta_y = 1;
+                c->processMouseWheel(turn);
+                return;
+            }
+            c->processMouseDown(at(x, y));
+            if (auto* menu = menuIn(window)) {
+                menu->optionSelected(visage::PopupMenu("", c->shown().value_or(0) + 1), nullptr);
+                menu->timerCallback(); // closes it
+            }
+        };
+        edits.clear();
+        for (auto* c : controls) use(c);
+        check(edits.empty(), "no oscillator edits without a sound");
+
+        const std::map<std::string, int> values{ // each different where the range allows it
+            {"osc1_freq", 11}, {"osc1_sync", 0}, {"osc1_level", 12}, {"osc1_shape", 13}, {"osc1_pw", 14}, {"osc2_freq", 15},
+            {"osc2_fine", 16}, {"osc2_level", 17}, {"osc2_shape", 18}, {"osc2_pw", 19}, {"osc2_lowfreq", 0}, {"osc2_key", 0},
+            {"sub_level", 20}, {"glide_mode", 2}, {"glide_on", 0}, {"glide_rate", 21}, {"noise_level", 22}, {"slop", 23}};
+        p6::Program sound;
+        std::map<int, int> expected; // by NRPN, one step up
+        for (const auto& p : p6::programParameters())
+            if (const auto v = values.find(p.id); v != values.end()) {
+                sound.data[static_cast<std::size_t>(p.offset)] = static_cast<std::uint8_t>(v->second);
+                expected[p.nrpn] = v->second + 1;
+            }
+        section.show(sound);
+        check(edits.empty(), "showing the oscillators sends nothing");
+        bool one = true;
+        std::map<int, int> sent;
+        for (auto* c : controls) {
+            const auto count = edits.size();
+            use(c);
+            one = one && edits.size() == count + 1;
+            if (!edits.empty()) sent[edits.back().nrpn] = edits.back().value;
+        }
+        check(one && controls.size() == values.size() && sent == expected, "each oscillator control edits its own parameter");
+        section.show(std::nullopt);
+        check(std::none_of(controls.begin(), controls.end(), [](auto* c) { return c->shown().has_value(); }), "the oscillators empty with the sound");
         window.setEventHandler(nullptr);
     }
 
