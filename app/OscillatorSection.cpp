@@ -28,11 +28,11 @@ void OscillatorSection::draw(visage::Canvas& canvas) {
     canvas.setColor(0xffd8dce0);
     for (const auto& group : groups)
         canvas.text(group.title, titleFont, visage::Font::kLeft, static_cast<float>(group.column) * columnWidth() + titleHeight() / 2,
-                    static_cast<float>(group.row) * rowHeight(), static_cast<float>(group.controls.size()) * columnWidth(), titleHeight());
+                    static_cast<float>(group.row) * rowHeight(), static_cast<float>(group.controls.size()) * columnWidth() - titleHeight() / 2, titleHeight());
 }
 
 void OscillatorSection::resized() {
-    const float gap = rowHeight() * 0.05f;
+    const float gap = 0.05f * std::min(rowHeight(), columnWidth());
     for (const auto& group : groups) {
         float x = static_cast<float>(group.column) * columnWidth();
         for (auto* control : group.controls) {

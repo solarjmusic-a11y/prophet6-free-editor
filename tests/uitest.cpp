@@ -190,16 +190,18 @@ int main() {
         window.addChild(section);
         window.setEventHandler(&focus.handler);
         window.setBounds(0, 0, 740, 350);
-        section.setBounds(0, 0, 740, 350);
         std::vector<Control*> controls;
         for (auto* child : section.children())
             if (auto* c = dynamic_cast<Control*>(child)) controls.push_back(c);
 
         bool inside = true, apart = true;
-        for (auto* a : controls) {
-            inside = inside && a->x() >= 0 && a->y() >= 0 && a->right() <= section.width() && a->bottom() <= section.height();
-            for (auto* b : controls)
-                apart = apart && (a == b || a->right() <= b->x() || b->right() <= a->x() || a->bottom() <= b->y() || b->bottom() <= a->y());
+        for (const auto& [w, h] : {std::pair{140.0f, 600.0f}, {2000.0f, 200.0f}, {1500.0f, 900.0f}, {740.0f, 350.0f}}) {
+            section.setBounds(0, 0, w, h);
+            for (auto* a : controls) {
+                inside = inside && a->width() > 0 && a->height() > 0 && a->x() >= 0 && a->y() >= 0 && a->right() <= section.width() && a->bottom() <= section.height();
+                for (auto* b : controls)
+                    apart = apart && (a == b || a->right() <= b->x() || b->right() <= a->x() || a->bottom() <= b->y() || b->bottom() <= a->y());
+            }
         }
         check(inside && apart, "the oscillator controls fit and do not overlap");
 
@@ -223,15 +225,15 @@ int main() {
         check(edits.empty(), "no oscillator edits without a sound");
 
         const std::map<std::string, int> values{ // each different where the range allows it
-            {"osc1_freq", 11}, {"osc1_sync", 0}, {"osc1_level", 12}, {"osc1_shape", 13}, {"osc1_pw", 14}, {"osc2_freq", 15},
-            {"osc2_fine", 16}, {"osc2_level", 17}, {"osc2_shape", 18}, {"osc2_pw", 19}, {"osc2_lowfreq", 0}, {"osc2_key", 0},
-            {"sub_level", 20}, {"glide_mode", 2}, {"glide_on", 0}, {"glide_rate", 21}, {"noise_level", 22}, {"slop", 23}};
+            {"osc1_freq", 11}, {"osc1_sync", 1}, {"osc1_level", 12}, {"osc1_shape", 13}, {"osc1_pw", 14}, {"osc2_freq", 15},
+            {"osc2_fine", 16}, {"osc2_level", 17}, {"osc2_shape", 18}, {"osc2_pw", 19}, {"osc2_lowfreq", 1}, {"osc2_key", 1},
+            {"sub_level", 20}, {"glide_mode", 2}, {"glide_on", 1}, {"glide_rate", 21}, {"noise_level", 22}, {"slop", 23}};
         p6::Program sound;
-        std::map<int, int> expected; // by NRPN, one step up
+        std::map<int, int> expected; // by NRPN: a switch goes off, the others one step up
         for (const auto& p : p6::programParameters())
             if (const auto v = values.find(p.id); v != values.end()) {
                 sound.data[static_cast<std::size_t>(p.offset)] = static_cast<std::uint8_t>(v->second);
-                expected[p.nrpn] = v->second + 1;
+                expected[p.nrpn] = p.max == 1 ? 0 : v->second + 1;
             }
         section.show(sound);
         check(edits.empty(), "showing the oscillators sends nothing");
@@ -244,6 +246,9 @@ int main() {
             if (!edits.empty()) sent[edits.back().nrpn] = edits.back().value;
         }
         check(one && controls.size() == values.size() && sent == expected, "each oscillator control edits its own parameter");
+        std::vector<Control*> menus;
+        std::copy_if(controls.begin(), controls.end(), std::back_inserter(menus), [](auto* c) { return dynamic_cast<Selector*>(c) != nullptr; });
+        check(menus.size() == 1 && menus[0]->shown() == 3, "only the glide mode has a menu");
         section.show(std::nullopt);
         check(std::none_of(controls.begin(), controls.end(), [](auto* c) { return c->shown().has_value(); }), "the oscillators empty with the sound");
         window.setEventHandler(nullptr);

@@ -27,7 +27,8 @@ void Control::show(std::optional<int> newValue) {
 }
 
 void Control::showFrom(const std::optional<p6::Program>& sound) {
-    show(sound ? std::optional<int>(sound->data.at(static_cast<std::size_t>(parameter.offset))) : std::nullopt);
+    if (sound && parameter.offset >= 0) show(sound->data.at(static_cast<std::size_t>(parameter.offset)));
+    else show(std::nullopt);
 }
 
 bool Control::change(int newValue) {

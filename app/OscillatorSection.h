@@ -18,7 +18,7 @@ private:
     };
     float rowHeight() const { return height() / 3; }
     float columnWidth() const { return width() / 7; }
-    float titleHeight() const { return rowHeight() * 0.18f; }
+    float titleHeight() const { return 0.18f * std::min(rowHeight(), columnWidth()); }
 
     const visage::Font font;
     Knob freq1, shape1, width1;
