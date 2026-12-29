@@ -19,6 +19,7 @@ constexpr auto kSendSpacing = 10ms;  // between parameter changes; the synth's l
 constexpr auto kQuiet = 300ms;       // without changes, before the sound is read again
 constexpr auto kCheckInterval = 2s;  // how often an idle synth is asked whether it is still there
 constexpr auto kRetry = 1s;          // between attempts to reconnect
+constexpr auto kDumpRetry = 3s;      // between attempts to read the sound if the synth does not send it
 
 std::string text(const std::filesystem::path& p) {
     const auto u = p.u8string();
@@ -209,8 +210,18 @@ SynthTasks::Clock::time_point SynthTasks::nextRead() const {
 void SynthTasks::readSound(int seen) {
     const int reopened = link.timesReopened();
     auto program = link.requestEditBuffer();
-    if (!program) program = link.requestEditBuffer(); // the second try also reopens the ports if needed
-    if (!program) return connectionLost();
+    if (!program && !dumpsMissing) program = link.requestEditBuffer(); // the second try also reopens the ports if needed
+    if (!program) {
+        if (!stillThere()) return connectionLost();
+        // Not a lost connection: reconnecting would only repeat this forever.
+        if (!std::exchange(dumpsMissing, true))
+            say("The synth answers but does not send its sound. In Globals, set MIDI SysEx to USB. "
+                "If it is, switch the synth off and on. This continues by itself once it works.");
+        readAfter = Clock::now() + kDumpRetry;
+        const std::lock_guard lock(mutex);
+        return sync.programChanged(); // what we had can no longer be trusted
+    }
+    if (std::exchange(dumpsMissing, false)) say("The synth sends its sound again.");
     lastAnswer = Clock::now();
     readAfter = lastAnswer + kQuiet;
 
@@ -248,6 +259,7 @@ void SynthTasks::connectionLost() {
 // Starts without a sound in either case: after a gap, the old one may be wrong.
 void SynthTasks::setConnected(bool connected) {
     live = connected ? Live::On : Live::Off;
+    dumpsMissing = false;
     nextSend = readAfter = lastAnswer = Clock::now();
     const std::lock_guard lock(mutex);
     current.connected = connected;

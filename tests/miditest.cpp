@@ -152,6 +152,27 @@ static void liveSync() {
     check(soon([&] { return !tasks.takeLog().empty(); }), "an ignored edit is explained");
     setReceive(p6::kParamReceiveNrpn);
 
+    const auto setDumps = [&](bool on) {
+        const std::lock_guard lock(s.device.mutex);
+        s.device.synth.sendsDumps = on;
+    };
+    tasks.takeLog();
+    setDumps(false);
+    s.device.choose(8);
+    std::vector<std::string> log;
+    bool stayed = true;
+    const bool explained = soon([&] {
+        for (auto& line : tasks.takeLog()) log.push_back(line);
+        stayed = stayed && tasks.state().connected;
+        return !log.empty() && !soon([&] { stayed = stayed && tasks.state().connected; return !stayed; }, 6s);
+    }, 15s);
+    for (auto& line : tasks.takeLog()) log.push_back(line);
+    check(explained && log.size() == 1 && log[0].find("MIDI SysEx") != std::string::npos, "a synth that sends no sound is explained once");
+    check(stayed, "and is not taken for a lost connection");
+    check(!tasks.sound() && !tasks.edit({45, 1}), "nothing can be edited meanwhile");
+    setDumps(true);
+    check(soon([&] { return name() == "Program 8"; }, 8s), "and goes on once the setting is right");
+
     s.device.off = true;
     check(soon([&] { return !tasks.state().connected; }, 10s) && !tasks.sound(), "a silent synth is noticed");
     check(!tasks.edit({45, 1}), "no edits while disconnected");

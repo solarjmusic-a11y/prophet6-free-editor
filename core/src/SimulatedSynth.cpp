@@ -39,7 +39,7 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
             break;
         default: break;
     }
-    if (reply.empty()) return {};
+    if (reply.empty() || (!sendsDumps && m.type != MessageType::DeviceInquiry)) return {};
     if (dropReplies > 0) { --dropReplies; return {}; }
     if (truncateReplies > 0) { --truncateReplies; reply.erase(reply.end() - 11, reply.end() - 1); }
     return {reply};

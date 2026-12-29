@@ -22,6 +22,8 @@ public:
     Bytes globals; // parameter changes are ignored unless Param Rcv is NR, as it is at the start
     Program& stored(Slot slot);
 
+    bool sendsDumps = true; // false: as with MIDI SysEx not set to USB, only the inquiry is answered
+
     // Fault injection
     int dropReplies = 0;     // ignore this many replies
     int truncateReplies = 0; // cut this many replies short

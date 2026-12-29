@@ -71,6 +71,7 @@ private:
 
     // Used by the worker only. The link is destroyed before the group above, which it calls into.
     enum class Live { Off, On, Lost } live = Live::Off;
+    bool dumpsMissing = false; // the synth answers, but does not send its sound
     Clock::time_point nextStep, nextSend, readAfter, lastAnswer;
     SynthConnection link;
 

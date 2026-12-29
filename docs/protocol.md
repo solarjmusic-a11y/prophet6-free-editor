@@ -34,6 +34,9 @@ On one macOS 13.7.8 machine, a virtual MIDI source silently stops delivering aft
 A program using only CoreMIDI shows the same thing, with any MIDI library. Reconnecting the receiver does not help, only recreating the source does.
 `tests/miditest.cpp` therefore creates a fresh virtual synth for each phase. The USB port of a Prophet-6 Module is not affected: 1000 programs and 200 edit buffers came through without a gap.
 
+- With MIDI SysEx set to something other than USB, the inquiry is presumably still answered over USB, but no dumps are sent.
+  Seen once: a module answered 49 of 49 inquiries and no request for the edit buffer, globals or a program.
+
 ## Live sync: assumptions
 
 These have only been tried with the simulated synth. The code is written so that a wrong guess shows up as a second read, not as a wrong sound.
