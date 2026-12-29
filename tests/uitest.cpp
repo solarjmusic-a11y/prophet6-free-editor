@@ -363,23 +363,25 @@ int main() {
         window.setBounds(0, 0, 760, 700);
         panel.setBounds(0, 0, 740, 351);
 
-        auto *oscillators = panel.section(0), *filter = panel.section(1), *amp = panel.section(2);
-        check(dynamic_cast<OscillatorSection*>(oscillators) && filter && amp && panel.tabCount() == 3 &&
-                  panel.activeTab() == 0 && oscillators->isVisible() && !filter->isVisible() && !amp->isVisible(),
+        auto *oscillators = panel.section(0), *filter = panel.section(1), *amp = panel.section(2), *mod = panel.section(3);
+        check(dynamic_cast<OscillatorSection*>(oscillators) && filter && amp && mod && panel.tabCount() == 4 &&
+                  panel.activeTab() == 0 && oscillators->isVisible() && !filter->isVisible() && !amp->isVisible() && !mod->isVisible(),
               "SoundPanel starts with the oscillators");
         check(filter && fitsWithoutOverlap(panel, *filter, filter->children()), "FilterSection controls fit and do not overlap");
         check(amp && fitsWithoutOverlap(panel, *amp, amp->children()), "AmpSection controls fit and do not overlap");
+        check(mod && fitsWithoutOverlap(panel, *mod, mod->children()), "ModSection controls fit and do not overlap");
         panel.setBounds(0, 0, 740, 351);
 
         const auto testSection = [&](Section* section, const std::vector<std::pair<int, int>>& values,
                                      std::optional<EnvelopeView::Shape> expectedEnv, const char* name) {
+            if (!section) { check(false, (std::string(name) + " exists").c_str()); return; }
             edits.clear();
             EnvelopeView* envView = nullptr;
             for (auto* child : section->children())
                 if (auto* e = dynamic_cast<EnvelopeView*>(child)) envView = e;
             bool allFound = true, noneShown = true;
             for (const auto& [nrpn, _] : values) {
-                auto* c = section ? section->control(nrpn) : nullptr;
+                auto* c = section->control(nrpn);
                 if (!c) { allFound = false; continue; }
                 if (c->shown()) noneShown = false;
                 useControl(c, window);
@@ -394,7 +396,7 @@ int main() {
             panel.show(program);
             bool allMatch = true;
             for (const auto& [nrpn, val] : values)
-                if (!section || !section->control(nrpn) || section->control(nrpn)->shown() != val) allMatch = false;
+                if (!section->control(nrpn) || section->control(nrpn)->shown() != val) allMatch = false;
             check(edits.empty() && allMatch && (!expectedEnv || (envView && envView->shown() == expectedEnv)),
                   (std::string(name) + ": showing a sound displays values and sends nothing").c_str());
 
@@ -422,6 +424,12 @@ int main() {
         testSection(amp,
                     {{62, 110}, {63, 40}, {66, 95}, {67, 15}, {68, 35}, {69, 85}, {70, 50}, {71, 1}},
                     EnvelopeView::Shape{15, 35, 85, 50}, "AmpSection");
+        testSection(mod,
+                    {{88, 100}, {89, 80}, {90, 2}, {91, 1},
+                     {93, 1}, {94, 0}, {95, 1}, {96, 0}, {97, 1}, {98, 0},
+                     {143, 150}, {144, 90}, {145, 0}, {146, 1}, {147, 0}, {148, 1}, {149, 0},
+                     {109, 170}, {110, 1}, {111, 0}, {112, 1}, {113, 0}, {114, 1}, {115, 0}},
+                    std::nullopt, "ModSection");
 
         // Tab switching hides the old section, shows the new one, and keeps the sound in sync.
         edits.clear();
@@ -429,22 +437,28 @@ int main() {
         program.data[static_cast<std::size_t>(p6::findParameter(2)->offset)] = 99;
         program.data[static_cast<std::size_t>(p6::findParameter(45)->offset)] = 88;
         program.data[static_cast<std::size_t>(p6::findParameter(62)->offset)] = 77;
+        program.data[static_cast<std::size_t>(p6::findParameter(88)->offset)] = 66;
         panel.show(program);
         panel.processMouseDown(at(130, 12)); // click second tab (Filter)
-        check(panel.activeTab() == 1 && filter->isVisible() && !oscillators->isVisible() && !amp->isVisible() &&
+        check(panel.activeTab() == 1 && filter->isVisible() && !oscillators->isVisible() && !amp->isVisible() && !mod->isVisible() &&
                   filter->control(45)->shown() == 88,
               "clicking a tab switches sections and shows the current sound");
         panel.processMouseDown(at(250, 12)); // click third tab (Amp)
-        check(panel.activeTab() == 2 && amp->isVisible() && !filter->isVisible() && !oscillators->isVisible() &&
+        check(panel.activeTab() == 2 && amp->isVisible() && !filter->isVisible() && !oscillators->isVisible() && !mod->isVisible() &&
                   amp->control(62)->shown() == 77,
               "clicking the Amp tab switches to it and shows the current sound");
+        panel.processMouseDown(at(370, 12)); // click fourth tab (Mod)
+        check(panel.activeTab() == 3 && mod->isVisible() && !amp->isVisible() && !filter->isVisible() && !oscillators->isVisible() &&
+                  mod->control(88)->shown() == 66,
+              "clicking the Mod tab switches to it and shows the current sound");
         panel.processMouseDown(at(20, 12)); // click first tab
-        check(panel.activeTab() == 0 && !filter->isVisible() && !amp->isVisible() && oscillators->isVisible() &&
+        check(panel.activeTab() == 0 && !filter->isVisible() && !amp->isVisible() && !mod->isVisible() && oscillators->isVisible() &&
                   oscillators->control(2)->shown() == 99 && edits.empty(),
               "clicking first tab switches back");
 
         panel.show(std::nullopt);
-        check(edits.empty() && !filter->control(49)->shown() && !oscillators->control(2)->shown() && !amp->control(62)->shown(),
+        check(edits.empty() && !filter->control(49)->shown() && !oscillators->control(2)->shown() &&
+                  !amp->control(62)->shown() && !mod->control(88)->shown(),
               "clearing the sound clears all tabs without sending");
         window.setEventHandler(nullptr);
     }
