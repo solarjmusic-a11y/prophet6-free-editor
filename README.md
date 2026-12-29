@@ -4,8 +4,24 @@ A free and open source editor and librarian for the Sequential Prophet-6, for ma
 Planned formats: VST3, AU (macOS) and standalone.
 
 **Status: early development.** The standalone app can connect to a synth, back up all programs and find where each
-parameter is stored. It also follows the current sound live, but there are no controls to edit it yet, and no plugin.
-Connecting, backing up and reading the current sound work on a real synth.
+parameter is stored. It also follows the current sound live and has
+the first controls to edit it: the low-pass filter and its envelope. There is no plugin so far.
+Connecting, backing up and following changes made on the synth work on a real synth. Editing from the app is not checked on one yet.
+
+Drag a knob up or right, with Shift for fine steps. The mouse wheel moves one step, a double-click resets,
+and a click on the number lets you type a value.
+
+## Using it next to Ableton Live
+
+Live must not send the synth's own messages or clock back to it. In Live's MIDI settings:
+
+| Prophet-6 port | Track | Sync | Remote |
+|---|---|---|---|
+| Input | off | off | off |
+| Output | on | off | off |
+
+Track on the output lets a MIDI track play the synth. Close other Prophet-6 editors.
+On Windows, a MIDI port can often be used by only one program at a time, so Live and the editor may not be able to share it.
 
 ## Build and test
 
@@ -16,7 +32,7 @@ Add `-DP6_BUILD_APP=OFF` to build only the protocol library and its tests.
 ```
 cmake -S . -B build
 cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+ctest --test-dir build -C Release --parallel 4 --output-on-failure
 ```
 
 `p6info file.syx` lists the programs in a Prophet-6 SysEx file and checks it for damage.

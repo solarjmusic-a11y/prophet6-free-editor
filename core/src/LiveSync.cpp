@@ -31,7 +31,7 @@ bool LiveSync::edit(ParameterChange c) {
     byteOf(*current, *p) = static_cast<std::uint8_t>(c.value);
     auto& e = edits[c.nrpn];
     e.value = c.value;
-    e.retried = false;
+    e.repeated = false;
     enqueue(c.nrpn, e);
     return true;
 }
@@ -43,17 +43,13 @@ std::optional<ParameterChange> LiveSync::takeNext() {
     auto& e = edits.at(nrpn);
     e.queued = false;
     e.sent.insert(e.value);
-    readNeeded = true;
     return ParameterChange{nrpn, e.value};
 }
 
 void LiveSync::receive(ParameterChange c) {
     if (!current || c.nrpn >= kFirstGlobalNrpn) return;
     const auto* p = accepts(c);
-    if (p == nullptr) { // e.g. a sequencer step or a letter of the name
-        readNeeded = true;
-        return;
-    }
+    if (p == nullptr) return; // e.g. a sequencer step, which we do not show yet
     if (const auto it = edits.find(c.nrpn); it != edits.end()) {
         if (it->second.sent.count(c.value)) return;
         queue.erase(std::remove(queue.begin(), queue.end(), c.nrpn), queue.end());
@@ -67,27 +63,31 @@ void LiveSync::programChanged() {
     readNeeded = true;
 }
 
-std::vector<int> LiveSync::load(const Program& program) {
+void LiveSync::load(const Program& program) {
     current = program;
     readNeeded = false;
-    std::vector<int> refused;
     for (auto it = edits.begin(); it != edits.end();) {
-        auto& [nrpn, e] = *it;
-        auto& byte = byteOf(*current, *findParameter(nrpn));
-        if (!e.queued) {
-            const bool confirmed = byte == e.value;
-            if (confirmed || e.retried) {
-                if (!confirmed) refused.push_back(nrpn);
-                it = edits.erase(it);
-                continue;
-            }
-            e.retried = true;
-            enqueue(nrpn, e);
+        if (!it->second.queued) { // already part of what was read
+            it = edits.erase(it);
+            continue;
         }
-        byte = static_cast<std::uint8_t>(e.value);
+        byteOf(*current, *findParameter(it->first)) = static_cast<std::uint8_t>(it->second.value);
         ++it;
     }
-    return refused;
+}
+
+void LiveSync::settle() {
+    for (auto it = edits.begin(); it != edits.end();) {
+        auto& [nrpn, e] = *it;
+        if (e.repeated && !e.queued) {
+            it = edits.erase(it);
+            continue;
+        }
+        e.repeated = true;
+        e.sent.clear(); // their echoes have arrived by now, so from here on these values mean the knob
+        enqueue(nrpn, e);
+        ++it;
+    }
 }
 
 } // namespace p6

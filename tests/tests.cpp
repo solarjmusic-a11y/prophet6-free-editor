@@ -2,6 +2,7 @@
 #include "p6/ByteMapper.h"
 #include "p6/LiveSync.h"
 #include "p6/SimulatedSynth.h"
+#include "p6/Values.h"
 #include <algorithm>
 #include <cstdio>
 #include <functional>
@@ -252,24 +253,33 @@ static void backup() {
     SimulatedSynth s(inventedLayout());
     s.stored({9, 99}) = randomProgram(10);
     s.dropReplies = 2;
+    s.editBuffer = randomProgram(11); // an edited sound that is stored nowhere
+    const auto current = s.editBuffer;
     SimLink link(s);
     const auto r = backupPrograms(link);
-    CHECK(r.complete() && r.saved == 1000 && link.writes == 0);
+    CHECK(r.complete() && r.saved == 1000);
+    CHECK(r.restored && s.editBuffer == current && link.writes == 1);
     const auto split = splitSysEx(r.syx);
     CHECK(split.messages.size() == 1000 && split.strayBytes == 0);
     CHECK(parse(split.messages.back()).program == s.stored({9, 99}));
 
     s.dropReplies = 100000;
     const auto silent = backupPrograms(link);
-    CHECK(!silent.complete() && silent.saved == 0 && silent.failed.size() == 3); // gives up early
+    CHECK(!silent.complete() && !silent.started && link.writes == 1); // touches nothing without the current sound
 
-    s.dropReplies = 3; // one program lost for good: reported, never hidden
-    const auto partial = backupPrograms(link);
+    s.dropReplies = 0;
+    int gone = 0;
+    const auto lost = backupPrograms(link, 3, [&](int done, int) { if (done == 5) { s.dropReplies = 100000; gone = done; } return true; });
+    CHECK(gone == 5 && lost.saved == 5 && lost.failed.size() == 3 && !lost.restored); // gives up early
+
+    s.dropReplies = 0;
+    s.editBuffer = current; // one program lost for good: reported, never hidden
+    const auto partial = backupPrograms(link, 3, [&](int done, int) { if (done == 1) s.dropReplies = 3; return true; });
     CHECK(!partial.complete() && partial.saved == 999 && partial.failed.size() == 1);
 
     s.dropReplies = 0;
     const auto cancelled = backupPrograms(link, 3, [](int done, int) { return done < 10; });
-    CHECK(!cancelled.complete() && cancelled.saved == 10);
+    CHECK(!cancelled.complete() && cancelled.saved == 10 && cancelled.restored && s.editBuffer == current);
 }
 
 static int stored(const Program& p, int nrpn) {
@@ -288,7 +298,7 @@ static void liveEdits() {
     const auto a = s.takeNext(), b = s.takeNext();
     CHECK(a && a->nrpn == 45 && a->value == 100); // one message with the last value
     CHECK(b && b->nrpn == 46 && b->value == 7);
-    CHECK(!s.takeNext() && s.needsRead());
+    CHECK(!s.takeNext() && !s.needsRead()); // an edit never makes us ask the synth
     s.reset();
     CHECK(!s.sound() && !s.needsRead());
 }
@@ -318,27 +328,47 @@ static void liveSynthChanges() {
     s.receive({1030, 3}); // a global
     CHECK(!s.needsRead());
     s.receive({seqNoteNrpn(0, 0), 60});
-    CHECK(s.needsRead());
+    CHECK(!s.needsRead());
 }
 
-static void liveConfirmation() {
+static void liveSettling() {
     LiveSync s;
     s.load(Program{});
-    s.edit({45, 60}); s.takeNext();
-    s.edit({46, 8}); // made while the sound is being read
-    CHECK(s.load(Program{}).empty());
-    CHECK(stored(*s.sound(), 45) == 60 && stored(*s.sound(), 46) == 8); // nothing jumps back
-    const auto a = s.takeNext(), b = s.takeNext();
-    CHECK(a && b && !s.takeNext());
+    s.settle();
+    CHECK(s.settled() && !s.hasNext()); // nothing to repeat
+    s.edit({45, 33}); s.takeNext(); s.edit({45, 66}); s.takeNext();
+    CHECK(!s.settled());
+    s.settle();
+    const auto again = s.takeNext();
+    CHECK(again && again->nrpn == 45 && again->value == 66 && !s.hasNext()); // the last value once more
+    s.receive({45, 66}); // its echo
+    CHECK(stored(*s.sound(), 45) == 66 && !s.settled());
+    s.settle();
+    CHECK(s.settled() && !s.hasNext()); // and never again
+    s.receive({45, 33}); // much later, on the synth: not an echo any more
+    CHECK(stored(*s.sound(), 45) == 33);
 
-    Program took46;
-    took46.data[static_cast<std::size_t>(findParameter(46)->offset)] = 8;
-    CHECK(s.load(took46) == std::vector<int>{45}); // lost twice: report it and show the truth
-    CHECK(*s.sound() == took46 && !s.hasNext() && !s.needsRead());
+    s.edit({48, 1}); s.takeNext(); s.edit({48, 0}); s.takeNext(); s.settle(); s.takeNext();
+    s.receive({48, 1}); // after the repeat this is the knob, although we sent the same value before
+    CHECK(stored(*s.sound(), 48) == 1);
+
+    s.edit({46, 1}); s.takeNext(); s.settle(); s.takeNext();
+    s.edit({46, 2}); s.takeNext(); // changed again after the repeat
+    s.settle();
+    const auto newer = s.takeNext();
+    CHECK(newer && newer->value == 2);
+
+    s.edit({45, 60}); s.takeNext();
+    s.edit({47, 1}); // not sent yet when a sound arrives
+    Program now;
+    now.data[static_cast<std::size_t>(findParameter(45)->offset)] = 9;
+    s.load(now);
+    CHECK(stored(*s.sound(), 45) == 9 && stored(*s.sound(), 47) == 1 && s.hasNext());
 }
 
-// Both sides change things at random, messages get lost, programs change. In the
-// end both must have the same sound, and nothing may reach the wrong program.
+// Both sides change things at random and programs change. In the end both must have the
+// same sound, and nothing may reach the wrong program. Either messages get lost, or
+// there are quiet moments: an edit whose repeat is lost too is beyond repair.
 static void liveRandom() {
     ByteMap layout;
     for (const auto& p : programParameters())
@@ -350,7 +380,8 @@ static void liveRandom() {
         SimulatedSynth synth(layout);
         LiveSync s;
         s.load(synth.editBuffer);
-        bool lossy = true;
+        const bool pauses = seed % 2 == 0;
+        bool lossy = !pauses;
         const auto send = [&] {
             const auto c = s.takeNext();
             if (!c || (lossy && pick(10) == 0)) return;
@@ -359,6 +390,7 @@ static void liveRandom() {
         };
         for (int i = 0; i < 200; ++i) {
             const ParameterChange c{nrpns[pick(5)], pick(10)};
+            if (pauses && pick(4) == 0 && !s.hasNext() && !s.needsRead()) s.settle();
             switch (pick(6)) {
                 case 0: case 1: CHECK(s.edit(c) == s.sound().has_value()); break;
                 case 2: synth.turnKnob(c); s.receive(c); break;
@@ -372,12 +404,42 @@ static void liveRandom() {
             }
         }
         lossy = false;
-        for (int i = 0; i < 3; ++i) {
+        if (s.needsRead()) s.load(synth.editBuffer);
+        for (int i = 0; i < 2; ++i) {
             while (s.hasNext()) send();
-            s.load(synth.editBuffer);
+            s.settle(); // repeats what was lost
         }
-        CHECK(*s.sound() == synth.editBuffer && !s.hasNext() && !s.needsRead());
+        CHECK(*s.sound() == synth.editBuffer && s.settled() && !s.hasNext() && !s.needsRead());
     }
+}
+
+static void values() {
+    for (const auto& p : programParameters()) {
+        const int d = defaultValue(p);
+        CHECK(d >= p.min && d <= p.max);
+        if (const auto* names = valueNames(p)) CHECK(p.min == 0 && static_cast<int>(names->size()) == p.max + 1);
+        for (int v = p.min; v <= p.max; ++v) CHECK(parseValue(p, valueText(p, v)) == v); // typing what is shown changes nothing
+    }
+    const auto& amount = *findParameter(77);
+    CHECK(valueText(amount, 0) == "-127" && valueText(amount, 127) == "0" && valueText(amount, 254) == "+127");
+    CHECK(parseValue(amount, " -5 ") == 122 && parseValue(amount, "5") == 132 && parseValue(amount, "-999") == 0);
+    const auto& cutoff = *findParameter(45);
+    CHECK(parseValue(cutoff, "300") == 164 && parseValue(cutoff, "-3") == 0 && parseValue(cutoff, "99999999999") == 164);
+    CHECK(parseValue(cutoff, "0000000005") == 5 && parseValue(amount, "-00000000") == 127);
+    CHECK(!parseValue(cutoff, "") && !parseValue(cutoff, "-") && !parseValue(cutoff, "abc") && !parseValue(cutoff, "1.5") && !parseValue(cutoff, "12x"));
+    CHECK(valueText(*findParameter(47), 1) == "Half" && parseValue(*findParameter(47), "full") == 2);
+}
+
+static void dragging() {
+    const auto& cutoff = *findParameter(45);
+    ValueDrag d;
+    d.start(0);
+    CHECK(d.move(cutoff, 1000, false) == 164 && d.move(cutoff, -5000, false) == 0);
+    d.start(100);
+    for (int i = 0; i < 100; ++i) d.move(cutoff, 0.1f, false); // slow movement adds up
+    CHECK(d.move(cutoff, 0, false) == 108);
+    d.start(100);
+    CHECK(d.move(cutoff, 2, true) == 100 && d.move(cutoff, 4, true) == 101); // 6 pixels for one fine step
 }
 
 int main() {
@@ -388,7 +450,7 @@ int main() {
         {"mapper reports problems", mapperReportsProblems},
         {"mapper cancel", mapperCancel}, {"backup", backup},
         {"live edits", liveEdits}, {"live synth changes", liveSynthChanges},
-        {"live confirmation", liveConfirmation}, {"live random", liveRandom}};
+        {"live settling", liveSettling}, {"live random", liveRandom}, {"values", values}, {"dragging", dragging}};
     for (const auto& [name, run] : tests) {
         const int before = failures;
         run();

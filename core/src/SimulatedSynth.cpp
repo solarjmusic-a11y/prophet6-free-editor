@@ -25,7 +25,10 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
         case MessageType::DeviceInquiry: // reports OS 1.6.7
             reply = {0xF0, 0x7E, static_cast<std::uint8_t>(channel), 0x06, 0x02, kDsiId, kProphet6Id, 0x01, 0x00, 0x00, 1, 6, 7, 0xF7};
             break;
-        case MessageType::ProgramRequest: reply = makeProgramDump(m.slot, stored(m.slot)); break;
+        case MessageType::ProgramRequest: // also selects the program, as seen on a Prophet-6 Module
+            if (sendsDumps) editBuffer = stored(m.slot);
+            reply = makeProgramDump(m.slot, stored(m.slot));
+            break;
         case MessageType::EditBufferRequest: reply = makeEditBufferDump(editBuffer); break;
         case MessageType::GlobalsRequest:
             reply = {0xF0, kDsiId, kProphet6Id, 0x0F};
@@ -39,7 +42,7 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
             break;
         default: break;
     }
-    if (reply.empty()) return {};
+    if (reply.empty() || (!sendsDumps && m.type != MessageType::DeviceInquiry)) return {};
     if (dropReplies > 0) { --dropReplies; return {}; }
     if (truncateReplies > 0) { --truncateReplies; reply.erase(reply.end() - 11, reply.end() - 1); }
     return {reply};

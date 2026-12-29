@@ -10,8 +10,9 @@
 namespace p6 {
 
 // Keeps our copy of the current sound equal to the synth's while both sides
-// change it. This holds the rules only: the caller moves the messages, decides
-// when to read the sound again, and provides any locking.
+// change it, without asking the synth for anything while it is being played. This
+// holds the rules only: the caller moves the messages, keeps the time, and
+// provides any locking.
 class LiveSync {
 public:
     void reset(); // forgets everything, e.g. when the connection is lost
@@ -30,25 +31,27 @@ public:
     void receive(ParameterChange change);
     void programChanged(); // no sound, and so no edits, until the new one has been read
 
-    // True if the sound should be read again: after edits, to confirm them, and
-    // after anything we could not follow.
+    // True if there is no sound yet: at the start, and after a program change.
     bool needsRead() const { return readNeeded; }
     void requestRead() { readNeeded = true; }
+    void load(const Program& program); // a sound that was just read
 
-    // Takes a sound that was just read. An edit missing from it is sent once more.
-    // Returns the parameters that failed twice, for which the synth's value is kept.
-    std::vector<int> load(const Program& program);
+    // Call when both sides have been quiet for a moment and nothing is left to send.
+    // The first time, the last value of each edit is queued once more, since a lost
+    // half of a message can leave a parameter at 0. After that the edits are done.
+    void settle();
+    bool settled() const { return edits.empty(); }
 
 private:
     struct Edit {
         int value = 0;
-        bool queued = false, retried = false;
+        bool queued = false, repeated = false;
         std::set<int> sent; // the synth may echo these: they are not new changes
     };
     void enqueue(int nrpn, Edit& edit);
 
     std::optional<Program> current;
-    std::map<int, Edit> edits; // not yet confirmed
+    std::map<int, Edit> edits; // made a moment ago
     std::deque<int> queue;     // NRPNs waiting to be sent
     bool readNeeded = false;
 };

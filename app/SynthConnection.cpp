@@ -69,6 +69,11 @@ std::string SynthConnection::openPorts() {
     return {};
 }
 
+bool SynthConnection::portsPresent() const {
+    const auto observer = makeObserver();
+    return findPort(observer.get_input_ports(), inputName) && findPort(observer.get_output_ports(), outputName);
+}
+
 void SynthConnection::close() {
     in.reset(); // first, so no message arrives while the rest goes away
     out.reset();
@@ -123,7 +128,7 @@ void SynthConnection::sendEditBuffer(const p6::Program& program) {
 }
 
 std::optional<p6::Message> SynthConnection::request(const p6::Bytes& message, Filter wanted) {
-    if (needsSync && !resync()) return std::nullopt;
+    if ((needsSync || !isOpen()) && !resync()) return std::nullopt;
     auto result = exchange(message, std::move(wanted));
     needsSync = !result;
     return result;

@@ -34,6 +34,9 @@ public:
     bool isOpen() const { return in != nullptr && out != nullptr; }
     int timesReopened() const { return reopened; } // for tests and diagnostics
 
+    // Whether the computer still lists both ports. Sends nothing to the synth.
+    bool portsPresent() const;
+
     // Asks who is there and adopts the synth's MIDI channel.
     std::optional<p6::Message> identify();
     std::optional<p6::Bytes> requestGlobals();

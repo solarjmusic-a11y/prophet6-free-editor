@@ -15,10 +15,11 @@
 using namespace std::chrono_literals;
 
 namespace {
-constexpr auto kSendSpacing = 10ms;  // between parameter changes; the synth's limit is unknown
-constexpr auto kQuiet = 300ms;       // without changes, before the sound is read again
-constexpr auto kCheckInterval = 2s;  // how often an idle synth is asked whether it is still there
-constexpr auto kRetry = 1s;          // between attempts to reconnect
+constexpr auto kSendSpacing = 20ms;    // between parameter changes: the pace that worked when mapping a real synth
+constexpr auto kQuiet = 300ms;         // without changes, before a sound is read or edits count as done
+constexpr auto kPortCheck = 250ms;     // between looks whether the ports still exist: less than replugging the synth takes
+constexpr auto kReconnect = 3s;        // between attempts to reconnect
+constexpr auto kReadRetry = 10s;       // between attempts to read the sound if the synth does not send it
 
 std::string text(const std::filesystem::path& p) {
     const auto u = p.u8string();
@@ -145,7 +146,7 @@ void SynthTasks::run() {
             else if (live != Live::Off) followSynth();
         } catch (const std::exception& e) {
             say(std::string("Something went wrong: ") + e.what());
-            nextStep = Clock::now() + kRetry;
+            nextStep = Clock::now() + kReconnect;
         }
     }
 }
@@ -156,7 +157,7 @@ void SynthTasks::runJob(const std::function<void()>& work) {
     } catch (const std::exception& e) {
         say(std::string("Something went wrong: ") + e.what());
     }
-    nextStep = readAfter = lastAnswer = Clock::now();
+    nextStep = nextRead = quietAfter = Clock::now();
     const std::lock_guard lock(mutex);
     sync.programChanged(); // the sound may be a different one now: start from what the synth has
     current.busy = false;
@@ -165,12 +166,15 @@ void SynthTasks::runJob(const std::function<void()>& work) {
 
 void SynthTasks::followSynth() {
     if (live == Live::Lost) {
-        nextStep = Clock::now() + kRetry;
-        if (!link.identify()) return;
+        const bool back = link.portsPresent() && link.identify();
+        nextStep = Clock::now() + kReconnect; // counted from now, as asking takes a while
+        if (!back) return;
         say("The synth is back.");
         setConnected(true);
-        const std::lock_guard lock(mutex);
-        sync.requestRead();
+    }
+    if (Clock::now() >= nextPortCheck) {
+        if (!link.portsPresent()) return connectionLost();
+        nextPortCheck = Clock::now() + kPortCheck;
     }
 
     std::optional<p6::ParameterChange> change;
@@ -181,77 +185,75 @@ void SynthTasks::followSynth() {
     if (change) {
         link.sendParameter(*change);
         nextSend = Clock::now() + kSendSpacing;
-        readAfter = Clock::now() + kQuiet;
+        quietAfter = Clock::now() + kQuiet;
     }
-    bool readNow = false;
+
+    bool read = false;
     int seen = 0;
     {
         const std::lock_guard lock(mutex);
-        readNow = Clock::now() >= nextRead();
+        if (Clock::now() >= quietSince()) {
+            read = sync.needsRead() && Clock::now() >= nextRead;
+            if (!read && !sync.hasNext()) sync.settle();
+        }
         seen = changesSeen;
     }
-    if (readNow) readSound(seen);
-    else if (Clock::now() >= lastAnswer + kCheckInterval && !stillThere()) connectionLost();
+    if (read) readSound(seen);
     if (live == Live::Lost) return;
 
     const std::lock_guard lock(mutex);
-    nextStep = std::min(nextRead(), lastAnswer + kCheckInterval);
+    nextStep = nextPortCheck;
+    if (sync.needsRead()) nextStep = std::min(nextStep, std::max(quietSince(), nextRead));
     if (sync.hasNext()) nextStep = std::min(nextStep, nextSend);
+    else if (!sync.settled()) nextStep = std::min(nextStep, quietSince());
 }
 
-// Once both sides have been quiet for a moment. Call with the mutex locked.
-SynthTasks::Clock::time_point SynthTasks::nextRead() const {
-    if (!sync.needsRead()) return Clock::time_point::max();
-    return std::max({readAfter, nextSend, lastChange + kQuiet});
-}
+// When both sides have been quiet for a moment. Call with the mutex locked.
+SynthTasks::Clock::time_point SynthTasks::quietSince() const { return std::max(quietAfter, lastChange + kQuiet); }
 
+// Only at the start and after a program change, never because of an edit.
 // seen: the value of changesSeen when we decided to read.
 void SynthTasks::readSound(int seen) {
     const int reopened = link.timesReopened();
     auto program = link.requestEditBuffer();
-    if (!program) program = link.requestEditBuffer(); // the second try also reopens the ports if needed
-    if (!program) return connectionLost();
-    lastAnswer = Clock::now();
-    readAfter = lastAnswer + kQuiet;
-
-    std::vector<int> refused;
-    {
-        const std::lock_guard lock(mutex);
-        if (link.timesReopened() != reopened) return sync.programChanged(); // we may have missed that it did
-        if (changesSeen != seen) return; // the answer may be older than the change: read again
-        refused = sync.load(*program);
+    if (!program) {
+        if (!link.identify()) return connectionLost(); // this also reopens the ports if needed
+        if (!dumpsMissing) program = link.requestEditBuffer();
     }
-    for (const int nrpn : refused)
-        say(std::string("The synth did not accept a change of ") + p6::findParameter(nrpn)->name
-            + ". Is Param Rcv set to NR?");
-}
-
-bool SynthTasks::stillThere() {
-    if (!link.identify()) {
-        const int reopened = link.timesReopened();
-        if (!link.identify()) return false;
-        const std::lock_guard lock(mutex);
-        if (link.timesReopened() != reopened) sync.programChanged();
-        else sync.requestRead(); // something may have been missed
+    if (!program) {
+        // Not a lost connection: reconnecting would only repeat this forever.
+        if (!std::exchange(dumpsMissing, true))
+            say("The synth answers but does not send its sound. This happens when another program, such as Ableton, "
+                "sends it clock or its own messages back. Turn off Track for the Prophet input and Sync for both "
+                "Prophet ports there. MIDI SysEx in the synth's Globals must be set to USB.");
+        nextRead = Clock::now() + kReadRetry;
+        return;
     }
-    lastAnswer = Clock::now();
-    return true;
+    if (std::exchange(dumpsMissing, false)) say("The synth sends its sound again.");
+
+    const std::lock_guard lock(mutex);
+    if (link.timesReopened() != reopened) return sync.programChanged(); // we may have missed that it did
+    if (changesSeen == seen) sync.load(*program); // else the answer may be older than the change: read again
 }
 
 void SynthTasks::connectionLost() {
     say("The synth stopped answering. Trying to reconnect...");
+    link.close(); // the ports may come back as new ones
     setConnected(false);
     live = Live::Lost;
-    nextStep = Clock::now() + kRetry;
+    nextStep = Clock::now() + kReconnect;
 }
 
 // Starts without a sound in either case: after a gap, the old one may be wrong.
 void SynthTasks::setConnected(bool connected) {
     live = connected ? Live::On : Live::Off;
-    nextSend = readAfter = lastAnswer = Clock::now();
+    dumpsMissing = false;
+    nextSend = nextRead = quietAfter = Clock::now();
+    nextPortCheck = Clock::now() + kPortCheck;
     const std::lock_guard lock(mutex);
     current.connected = connected;
     sync.reset();
+    if (connected) sync.requestRead();
 }
 
 p6::Progress SynthTasks::progress() {
@@ -285,8 +287,13 @@ void SynthTasks::connectJob(const std::string& input, const std::string& output)
 }
 
 void SynthTasks::backUpJob() {
-    say("Reading all 1000 programs. Nothing is written to the synth.");
+    say("Reading all 1000 programs. The synth steps through them, then gets the current sound back. "
+        "Stored programs are not changed.");
     const auto r = p6::backupPrograms(link, 3, progress());
+    if (!r.started) return say("The synth did not send its current sound, so the backup was not started. "
+                               "If Ableton or another program is playing, stop it and try again.");
+    say(r.restored ? "The current sound is back, although the synth may show another program number."
+                   : "Could not confirm that the current sound is back. Reselect the program on the synth.");
     if (r.saved == 0) return say("No programs were read, so no file was saved.");
 
     const auto file = newFile(r.complete() ? "Prophet-6 backup" : "Prophet-6 INCOMPLETE backup", ".syx");

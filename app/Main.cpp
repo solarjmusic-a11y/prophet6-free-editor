@@ -14,7 +14,7 @@ int main() {
     window.onResize() += [&] { view.setBounds(0, 0, window.width(), window.height()); };
     window.onCloseRequested() = [&] { return view.requestClose([&window] { window.close(); }); };
     window.setTitle("Prophet-6 Editor");
-    window.show(680, 480);
+    window.show(760, 700);
     window.runEventLoop();
     return 0;
 }
