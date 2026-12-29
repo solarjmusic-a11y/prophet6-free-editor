@@ -101,7 +101,8 @@ void MainView::update() {
 
 // The name of the current sound and the last parameter that changed, until there is a panel.
 void MainView::showSound(const SynthTasks::State& state) {
-    auto now = tasks.sound();
+    // The connection may come back between the two calls, so go by the state alone.
+    auto now = state.connected ? tasks.sound() : std::nullopt;
     std::string line = "Not connected";
     if (state.connected) line = now ? "Live: " + now->name() : "Reading the sound...";
     if (now && sound) {

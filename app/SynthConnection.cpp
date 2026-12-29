@@ -57,7 +57,6 @@ std::string SynthConnection::openPorts() {
     if (!inPort || !outPort) return "The MIDI port is no longer there. Is the synth switched on and plugged in?";
 
     decoders = {};
-    takeEvents();
     libremidi::input_configuration config;
     config.on_message = [this](const libremidi::message& m) { received(m); };
     config.ignore_sysex = false;
@@ -164,11 +163,6 @@ void SynthConnection::send(const p6::Bytes& message) {
     if (out != nullptr && !message.empty()) out->send_message(message.data(), message.size());
 }
 
-std::vector<SynthEvent> SynthConnection::takeEvents() {
-    const std::lock_guard lock(mutex);
-    return std::exchange(events, {});
-}
-
 void SynthConnection::received(const libremidi::message& m) {
     if (m.bytes.empty()) return;
     const int kind = m.bytes[0] & 0xF0, from = m.bytes[0] & 0x0F;
@@ -184,11 +178,7 @@ void SynthConnection::received(const libremidi::message& m) {
             if (!change) return;
             event.change = *change;
         }
-        {
-            const std::lock_guard lock(mutex);
-            events.push_back(event);
-        }
-        if (notify) notify();
+        if (notify) notify(event);
         return;
     }
     if (m.bytes[0] != 0xF0) return;

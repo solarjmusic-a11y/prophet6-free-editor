@@ -23,7 +23,7 @@ std::vector<Bytes> SimulatedSynth::receiveSysEx(const Bytes& bytes) {
     Bytes reply;
     switch (m.type) {
         case MessageType::DeviceInquiry: // reports OS 1.6.7
-            reply = {0xF0, 0x7E, 0x00, 0x06, 0x02, kDsiId, kProphet6Id, 0x01, 0x00, 0x00, 1, 6, 7, 0xF7};
+            reply = {0xF0, 0x7E, static_cast<std::uint8_t>(channel), 0x06, 0x02, kDsiId, kProphet6Id, 0x01, 0x00, 0x00, 1, 6, 7, 0xF7};
             break;
         case MessageType::ProgramRequest: reply = makeProgramDump(m.slot, stored(m.slot)); break;
         case MessageType::EditBufferRequest: reply = makeEditBufferDump(editBuffer); break;

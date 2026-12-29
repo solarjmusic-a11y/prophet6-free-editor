@@ -42,6 +42,7 @@ These have only been tried with the simulated synth. The code is written so that
 - Choosing a program sends a program change (manual, Appendix C), and the edit buffer holds the new sound within 0.3 s.
 - 10 ms between parameter changes is slow enough. Edits are confirmed by reading the edit buffer, and sent once more if missing.
 - We do not know whether the synth echoes the NRPNs it receives. Echoes are ignored.
+  If it does not, a knob turned back to a value we sent less than about 0.3 s earlier is mistaken for one.
 
 ## Unknown
 

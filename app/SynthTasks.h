@@ -39,12 +39,12 @@ public:
 private:
     using Clock = std::chrono::steady_clock;
 
-    bool start(std::function<void()> job);
+    bool start(bool (*allowed)(const State&), std::function<void()> job);
     void run();
-    void wakeUp();
+    void synthChanged(const SynthEvent& event); // called on the MIDI thread
     void runJob(const std::function<void()>& work);
     void followSynth(); // one short step; sets nextStep
-    void takeSynthEvents();
+    Clock::time_point nextRead() const;
     void readSound();
     bool stillThere();
     void connectionLost();
@@ -65,12 +65,13 @@ private:
     std::function<void()> pending; // the job to run next
     State current;
     p6::LiveSync sync;
+    int changesSeen = 0; // made on the synth
+    Clock::time_point lastChange;
     std::vector<std::string> log;
 
     // Used by the worker only. The link is destroyed before the group above, which it calls into.
     enum class Live { Off, On, Lost } live = Live::Off;
     Clock::time_point nextStep, nextSend, readAfter, lastAnswer;
-    int timesReopened = 0; // as far as sync knows
     SynthConnection link;
 
     std::thread worker; // last, so it starts when everything else exists

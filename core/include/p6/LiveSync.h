@@ -28,7 +28,7 @@ public:
 
     // What the synth told us.
     void receive(ParameterChange change);
-    void programChanged(); // edits of the previous program must not reach the new one
+    void programChanged(); // no sound, and so no edits, until the new one has been read
 
     // True if the sound should be read again: after edits, to confirm them, and
     // after anything we could not follow.

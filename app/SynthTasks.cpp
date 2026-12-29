@@ -50,7 +50,7 @@ std::filesystem::path defaultBackupFolder() {
 }
 
 SynthTasks::SynthTasks(std::filesystem::path outputFolder)
-    : folder(std::move(outputFolder)), link([this] { wakeUp(); }), worker([this] { run(); }) {}
+    : folder(std::move(outputFolder)), link([this](const SynthEvent& e) { synthChanged(e); }), worker([this] { run(); }) {}
 
 SynthTasks::~SynthTasks() {
     {
@@ -78,18 +78,19 @@ std::vector<std::string> SynthTasks::takeLog() {
 }
 
 bool SynthTasks::connect(const std::string& input, const std::string& output) {
-    return start([=, this] { connectJob(input, output); });
+    return start([](const State&) { return true; }, [=, this] { connectJob(input, output); });
 }
-bool SynthTasks::backUp() { return state().connected && start([this] { backUpJob(); }); }
+bool SynthTasks::backUp() {
+    return start([](const State& s) { return s.connected; }, [this] { backUpJob(); });
+}
 bool SynthTasks::mapParameters() {
-    const auto s = state();
-    return s.connected && s.backedUp && start([this] { mapJob(); });
+    return start([](const State& s) { return s.connected && s.backedUp; }, [this] { mapJob(); });
 }
 
-bool SynthTasks::start(std::function<void()> job) {
+bool SynthTasks::start(bool (*allowed)(const State&), std::function<void()> job) {
     {
         const std::lock_guard lock(mutex);
-        if (current.busy) return false;
+        if (current.busy || !allowed(current)) return false;
         current.busy = true;
         current.progress = 0;
         cancelled = false;
@@ -114,9 +115,14 @@ std::optional<p6::Program> SynthTasks::sound() const {
     return sync.sound();
 }
 
-void SynthTasks::wakeUp() {
+// Applied right away, so that this change and those made on screen count in the order they happened.
+void SynthTasks::synthChanged(const SynthEvent& event) {
     {
         const std::lock_guard lock(mutex);
+        if (event.programChanged) sync.programChanged();
+        else sync.receive(event.change);
+        ++changesSeen;
+        lastChange = Clock::now();
         woken = true;
     }
     wake.notify_one();
@@ -131,8 +137,8 @@ void SynthTasks::run() {
             if (live == Live::Off) wake.wait(lock, ready);
             else wake.wait_until(lock, nextStep, ready);
             woken = false;
+            if (quit) return;
             job = std::exchange(pending, nullptr);
-            if (!job && quit) return;
         }
         try {
             if (job) runJob(job);
@@ -150,11 +156,9 @@ void SynthTasks::runJob(const std::function<void()>& work) {
     } catch (const std::exception& e) {
         say(std::string("Something went wrong: ") + e.what());
     }
-    // The job may have changed the sound, or missed a change made on the synth.
-    takeSynthEvents();
     nextStep = readAfter = lastAnswer = Clock::now();
     const std::lock_guard lock(mutex);
-    sync.requestRead();
+    sync.programChanged(); // the sound may be a different one now: start from what the synth has
     current.busy = false;
     current.progress = 0;
 }
@@ -169,9 +173,7 @@ void SynthTasks::followSynth() {
         sync.requestRead();
     }
 
-    takeSynthEvents();
     std::optional<p6::ParameterChange> change;
-    bool readNeeded = false;
     if (Clock::now() >= nextSend) {
         const std::lock_guard lock(mutex);
         change = sync.takeNext();
@@ -181,55 +183,42 @@ void SynthTasks::followSynth() {
         nextSend = Clock::now() + kSendSpacing;
         readAfter = Clock::now() + kQuiet;
     }
-    {
-        const std::lock_guard lock(mutex);
-        readNeeded = sync.needsRead();
-    }
-    if (readNeeded && Clock::now() >= readAfter && Clock::now() >= nextSend) readSound();
+    if (Clock::now() >= nextRead()) readSound();
     else if (Clock::now() >= lastAnswer + kCheckInterval && !stillThere()) connectionLost();
     if (live == Live::Lost) return;
 
+    nextStep = std::min(nextRead(), lastAnswer + kCheckInterval);
     const std::lock_guard lock(mutex);
-    nextStep = lastAnswer + kCheckInterval;
-    if (sync.needsRead()) nextStep = std::min(nextStep, std::max(readAfter, nextSend));
     if (sync.hasNext()) nextStep = std::min(nextStep, nextSend);
 }
 
-void SynthTasks::takeSynthEvents() {
-    const auto events = link.takeEvents();
-    const bool gap = std::exchange(timesReopened, link.timesReopened()) != link.timesReopened();
-    if (events.empty() && !gap) return;
+// Once both sides have been quiet for a moment.
+SynthTasks::Clock::time_point SynthTasks::nextRead() const {
     const std::lock_guard lock(mutex);
-    if (gap) sync.programChanged(); // we may have missed that it did
-    for (const auto& e : events) {
-        if (e.programChanged) sync.programChanged();
-        else sync.receive(e.change);
-    }
-    readAfter = Clock::now() + kQuiet;
+    if (!sync.needsRead()) return Clock::time_point::max();
+    return std::max({readAfter, nextSend, lastChange + kQuiet});
 }
 
 void SynthTasks::readSound() {
+    const int reopened = link.timesReopened();
+    int seen = 0;
+    {
+        const std::lock_guard lock(mutex);
+        seen = changesSeen;
+    }
     auto program = link.requestEditBuffer();
     if (!program) program = link.requestEditBuffer(); // the second try also reopens the ports if needed
     if (!program) return connectionLost();
     lastAnswer = Clock::now();
+    readAfter = lastAnswer + kQuiet;
 
-    // Messages arrive in order. If the program changed before this answer came,
-    // the answer may still be the old sound, so read again.
-    // The same goes for a connection that had to be reopened.
-    const auto events = link.takeEvents();
-    const bool gap = std::exchange(timesReopened, link.timesReopened()) != link.timesReopened();
     std::vector<int> refused;
     {
         const std::lock_guard lock(mutex);
-        if (gap || std::any_of(events.begin(), events.end(), [](const SynthEvent& e) { return e.programChanged; })) {
-            sync.programChanged();
-        } else {
-            refused = sync.load(*program);
-            for (const auto& e : events) sync.receive(e.change);
-        }
+        if (link.timesReopened() != reopened) return sync.programChanged(); // we may have missed that it did
+        if (changesSeen != seen) return; // the answer may be older than the change: read again
+        refused = sync.load(*program);
     }
-    readAfter = Clock::now() + kQuiet;
     for (const int nrpn : refused)
         say(std::string("The synth did not accept a change of ") + p6::findParameter(nrpn)->name
             + ". Is Param Rcv set to NR?");
@@ -237,11 +226,12 @@ void SynthTasks::readSound() {
 
 bool SynthTasks::stillThere() {
     if (!link.identify()) {
+        const int reopened = link.timesReopened();
         if (!link.identify()) return false;
         const std::lock_guard lock(mutex);
-        sync.requestRead(); // something may have been missed
+        if (link.timesReopened() != reopened) sync.programChanged();
+        else sync.requestRead(); // something may have been missed
     }
-    takeSynthEvents();
     lastAnswer = Clock::now();
     return true;
 }

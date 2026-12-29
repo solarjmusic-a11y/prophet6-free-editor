@@ -24,8 +24,8 @@ struct SynthEvent {
 // from a worker thread, one at a time.
 class SynthConnection : public p6::SynthLink {
 public:
-    // onEvent is called on the MIDI thread when takeEvents() has something new.
-    explicit SynthConnection(std::function<void()> onEvent = {}) : notify(std::move(onEvent)) {}
+    // onEvent is called on the MIDI thread, in the order the messages arrive.
+    explicit SynthConnection(std::function<void(const SynthEvent&)> onEvent = {}) : notify(std::move(onEvent)) {}
     ~SynthConnection() override { close(); }
 
     // Returns an error text, or an empty string if both ports opened.
@@ -37,8 +37,6 @@ public:
     // Asks who is there and adopts the synth's MIDI channel.
     std::optional<p6::Message> identify();
     std::optional<p6::Bytes> requestGlobals();
-
-    std::vector<SynthEvent> takeEvents(); // in the order they arrived
 
     void sendParameter(p6::ParameterChange change);         // does not wait
     void setParameter(p6::ParameterChange change) override; // waits until it has taken effect
@@ -63,11 +61,10 @@ private:
     bool needsSync = false; // the last request got no answer, so a late one may still come
     int reopened = 0;
 
-    const std::function<void()> notify;
+    const std::function<void(const SynthEvent&)> notify;
     std::array<p6::NrpnDecoder, 16> decoders; // MIDI thread only while the port is open
 
     std::mutex mutex;
-    std::vector<SynthEvent> events;
     std::condition_variable arrived;
     Filter filter; // set only while a request is waiting
     std::optional<p6::Message> reply;

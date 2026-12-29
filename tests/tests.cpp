@@ -310,8 +310,11 @@ static void liveSynthChanges() {
     s.edit({46, 9});
     s.programChanged();
     CHECK(!s.hasNext() && s.needsRead());
+    CHECK(!s.sound() && !s.edit({45, 1})); // the old sound can no longer be edited
+    s.receive({45, 30});
+    CHECK(!s.sound() && !s.hasNext() && s.needsRead());
     s.load(Program{});
-    CHECK(!s.needsRead());
+    CHECK(!s.needsRead() && stored(*s.sound(), 45) == 0);
     s.receive({1030, 3}); // a global
     CHECK(!s.needsRead());
     s.receive({seqNoteNrpn(0, 0), 60});
@@ -357,16 +360,15 @@ static void liveRandom() {
         for (int i = 0; i < 200; ++i) {
             const ParameterChange c{nrpns[pick(5)], pick(10)};
             switch (pick(6)) {
-                case 0: case 1: s.edit(c); break;
+                case 0: case 1: CHECK(s.edit(c) == s.sound().has_value()); break;
                 case 2: synth.turnKnob(c); s.receive(c); break;
                 case 3: case 4: send(); break;
                 default:
                     if (pick(10) == 0) {
                         synth.editBuffer = Program{};
                         s.programChanged();
-                        CHECK(!s.hasNext());
-                    }
-                    if (s.needsRead()) s.load(synth.editBuffer);
+                        CHECK(!s.hasNext() && !s.sound());
+                    } else if (s.needsRead()) s.load(synth.editBuffer);
             }
         }
         lossy = false;

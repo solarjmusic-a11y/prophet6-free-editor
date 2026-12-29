@@ -63,8 +63,7 @@ void LiveSync::receive(ParameterChange c) {
 }
 
 void LiveSync::programChanged() {
-    edits.clear();
-    queue.clear();
+    reset(); // so edits of the previous program cannot reach the new one
     readNeeded = true;
 }
 
