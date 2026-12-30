@@ -4,8 +4,8 @@ A free and open source editor and librarian for the Sequential Prophet-6, for ma
 Formats: VST3, AU (macOS), CLAP and standalone.
 
 **Status: early development.** The editor can connect to a synth, back up all programs, follow the current sound live, and
-has controls to edit oscillators, mixer, slop, glide, filters, amplifier, envelopes, LFO, Poly Mod and aftertouch. The oscillators, filters and live sync work on a Prophet-6 Module, also as a plugin in
-Ableton Live on a Mac. The library is new and has not been tried on a real synth yet. Nobody has tried it on Windows yet.
+has controls to edit oscillators, mixer, slop, glide, filters, amplifier, envelopes, LFO, Poly Mod, aftertouch, unison, key mode, pitch bend range, arpeggiator and BPM. The filters and live sync work on a Prophet-6 Module, also as a plugin in
+Ableton Live on a Mac. The other sections and the library have not been tried on a real synth yet. Nobody has tried it on Windows yet.
 
 Drag a knob up or right, with Shift for fine steps. The mouse wheel moves one step, a double-click resets,
 and a click on the number lets you type a value.
