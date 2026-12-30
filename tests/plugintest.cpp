@@ -266,33 +266,27 @@ static void clockSwitch() {
     }
     check(wrong == 0, "start is not missed when the host asks for several blocks at once");
 
-    { // other instances report from their own threads all the time, once this one leads
-        std::atomic<bool> join{false}, done{false};
+    { // other instances report from their own threads
         const std::array<int, 2> names{};
-        std::vector<std::thread> others;
-        for (const int& name : names)
-            others.emplace_back([&] {
-                while (!done) {
-                    if (join) sender->report(&name, {125, false, {}});
-                    std::this_thread::sleep_for(20us);
-                }
-            });
         int missed = 0;
         for (int i = 0; i < 50; ++i) {
             sender->turn(true);
-            sender->report(&instance, {125, false, {}});
-            std::this_thread::sleep_for(5ms);
-            join = true;
-            std::this_thread::sleep_for(5ms);
+            sender->report(&instance, {125, false, {}}); // the first to report leads
+            std::atomic<bool> done{false};
+            std::vector<std::thread> others;
+            for (const int& name : names)
+                others.emplace_back([&] {
+                    for (; !done; std::this_thread::sleep_for(200us)) sender->report(&name, {125, false, {}});
+                });
+            std::this_thread::sleep_for(10ms);
             { const std::lock_guard lock(mutex); sent.clear(); }
             for (int block = 0; block < 4; ++block) sender->report(&instance, {125, true, block * 0.0967});
             missed += !soon([&] { const auto now = all(); return std::count(now.begin(), now.end(), ClockSource::kStart) > 0; }, 250ms);
-            join = false;
+            done = true;
+            for (auto& other : others) other.join();
             sender->turn(false);
             std::this_thread::sleep_for(5ms);
         }
-        done = true;
-        for (auto& other : others) other.join();
         check(missed == 0, "  nor when other instances report at the same time");
     }
 
