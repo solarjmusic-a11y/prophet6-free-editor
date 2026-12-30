@@ -9,7 +9,10 @@ constexpr auto kTakeOver = 300ms; // without a report from the leader; longer th
 constexpr auto kGone = 600ms;     // without any report: the host has stopped calling us
 } // namespace
 
-ClockSender::ClockSender(std::function<void(std::uint8_t)> s) : send(std::move(s)), sender([this] { run(); }) {}
+ClockSender::ClockSender(std::function<void(std::uint8_t)> s) : send(std::move(s)) {
+    for (std::size_t i = 0; i < places.size(); ++i) places[i].stage = i;
+    sender = std::thread([this] { run(); });
+}
 
 ClockSender::~ClockSender() {
     {
@@ -20,80 +23,101 @@ ClockSender::~ClockSender() {
     sender.join();
 }
 
-void ClockSender::turn(bool newOn) {
+void ClockSender::turn(bool on) {
     {
         const std::lock_guard lock(mutex);
-        if (newOn && !on) { // nothing from before counts
-            while (!tryLock()) std::this_thread::yield();
-            leader = nullptr;
-            latest = {};
-            latestAt = {};
-            fresh = begins = false;
-            unlock();
-        }
-        if (!newOn && on) ++timesOff;
-        on = newOn;
+        if (isOn() != on) ++turns;
     }
     changed.notify_one();
 }
 
 void ClockSender::report(const void* instance, const HostTempo& host) {
-    if (!tryLock()) return;
-    if (!on) return unlock(); // asked only now, so that turn() can clear what came before
-    const auto now = Clock::now();
-    if (leader == nullptr || leader == instance || now - latestAt > kTakeOver) {
-        leader = instance;
-        // Hosts may ask for several blocks at once. The one with which playing begins must not be missed.
-        if (!(fresh && begins && host.playing)) {
-            begins = host.playing && (!latest.playing || now - latestAt > kGone);
-            latest = host;
-            latestAt = now;
-            fresh = true;
-        }
-    }
-    unlock();
+    if (const unsigned now = turns; isOn(now)) push({instance, host, false, now, Clock::now()});
 }
 
 void ClockSender::leave(const void* instance) {
-    if (!tryLock()) return; // then the others take over a little later
-    if (leader == instance) leader = nullptr;
-    unlock();
+    if (const unsigned now = turns; isOn(now)) push({instance, {}, true, now, Clock::now()});
+}
+
+void ClockSender::push(const Report& report) {
+    auto number = written.load(std::memory_order_relaxed);
+    for (;;) {
+        auto& place = places[number % places.size()];
+        const auto stage = place.stage.load(std::memory_order_acquire);
+        if (stage < number) return; // full
+        if (stage > number) { // another thread was faster
+            number = written.load(std::memory_order_relaxed);
+        } else if (written.compare_exchange_weak(number, number + 1, std::memory_order_relaxed)) {
+            place.report = report;
+            place.stage.store(number + 1, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+const ClockSender::Report* ClockSender::front() {
+    const auto& place = places[taken % places.size()];
+    return place.stage.load(std::memory_order_acquire) == taken + 1 ? &place.report : nullptr;
+}
+
+void ClockSender::pop() {
+    places[taken % places.size()].stage.store(taken + places.size(), std::memory_order_release);
+    ++taken;
 }
 
 void ClockSender::run() {
     const Urgent urgent;
     ClockSource source;
     bool running = false; // the source has something to follow
-    unsigned seenOff = 0;
+    unsigned seen = 0;    // the value of `turns` we act on
+    const void* leader = nullptr;
+    HostTempo latest; // from the leader
+    Clock::time_point latestAt{};
     const auto sendAll = [this](const std::vector<std::uint8_t>& messages) { for (const auto m : messages) send(m); };
     std::unique_lock lock(mutex);
     for (;;) {
-        while (quit || !on || seenOff != timesOff) {
-            seenOff = timesOff;
+        while (quit || seen != turns || !isOn(seen)) { // also after a quick switch off and on
+            seen = turns;
             lock.unlock();
             sendAll(source.finish());
             running = false;
+            leader = nullptr;
+            latest = {};
+            latestAt = {};
             lock.lock();
             if (quit) return;
-            changed.wait(lock, [this] { return quit || on; });
+            changed.wait(lock, [&] { return quit || seen != turns || isOn(seen); });
         }
         lock.unlock();
 
-        std::optional<HostTempo> report;
-        Clock::time_point at;
-        bool restarts = false;
-        while (!tryLock()) std::this_thread::yield();
-        if (std::exchange(fresh, false)) report = latest;
-        at = latestAt;
-        restarts = begins;
-        unlock();
+        bool fresh = false;
+        bool begins = false; // `latest` is the first report since the host began to play
+        for (const Report* next; (next = front()) != nullptr; pop()) {
+            const auto r = *next;
+            if (r.turns != seen) {
+                if (static_cast<int>(r.turns - seen) > 0) break; // we have yet to switch
+                continue;
+            }
+            if (r.leaves) {
+                if (leader == r.instance) leader = nullptr;
+                continue;
+            }
+            if (leader != nullptr && leader != r.instance && r.at - latestAt <= kTakeOver) continue;
+            leader = r.instance;
+            // Hosts may ask for several blocks at once. The one with which playing begins must not be missed.
+            if (fresh && begins && r.host.playing) continue;
+            begins = r.host.playing && (!latest.playing || r.at - latestAt > kGone);
+            latest = r.host;
+            latestAt = r.at;
+            fresh = true;
+        }
 
         const auto now = Clock::now();
-        if (report && now - at < kGone) {
-            if (restarts) source.follow({report->tempo, false, {}}, at); // we may have been too late to see the stop
-            source.follow(*report, at);
+        if (fresh && now - latestAt < kGone) {
+            if (begins) source.follow({latest.tempo, false, {}}, latestAt); // we may have been too late to see the stop
+            source.follow(latest, latestAt);
             running = true;
-        } else if (running && now - at > kGone) {
+        } else if (running && now - latestAt > kGone) {
             sendAll(source.finish());
             running = false;
         }
@@ -102,6 +126,6 @@ void ClockSender::run() {
         if (const auto tick = source.next()) until = std::min(until, *tick);
 
         lock.lock();
-        changed.wait_until(lock, until, [&] { return quit || !on || seenOff != timesOff; });
+        changed.wait_until(lock, until, [&] { return quit || seen != turns; });
     }
 }
