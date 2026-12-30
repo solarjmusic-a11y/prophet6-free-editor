@@ -1,4 +1,5 @@
 // Drives the plugin like a host does, without opening its window.
+#include <array>
 #include "ClockSender.h"
 #include "NotePlayer.h"
 #include "Plugin.h"
@@ -57,6 +58,22 @@ static void notePlayer() {
         {0x93, 60, 100}, {0xB0, 64, 127}, {0x90, 62, 90}, {0x80, 60, 0}, {0x80, 62, 0}, {0xB0, 64, 0}};
     check(sent == expected, "only playing messages pass, and held notes are released at the end");
     check(times.size() > 2 && times[2] - start >= 50ms, "a note waits for its time");
+
+    times.clear();
+    std::vector<Clock::time_point> played;
+    {
+        NotePlayer player([&](const Message&) { times.push_back(Clock::now()); });
+        for (int i = 0; i < 15; ++i) {
+            std::this_thread::sleep_for(100ms);
+            played.push_back(Clock::now());
+            player.play({static_cast<std::uint8_t>(i % 2 ? 0x80 : 0x90), 60, 1}, played.back());
+        }
+        std::this_thread::sleep_for(100ms);
+    }
+    std::vector<Clock::duration> delays; // the last key is released at the end, which does not count
+    for (std::size_t i = 0; i < std::min(times.size(), played.size()); ++i) delays.push_back(times[i] - played[i]);
+    std::sort(delays.begin(), delays.end());
+    check(delays.size() == 15 && delays[7] < 5ms, "a note after a short silence is not late"); // the middle one, as a busy computer delays some
 
     sent.clear();
     {
@@ -225,19 +242,53 @@ static void clockSwitch() {
     const auto all = [&] { const std::lock_guard lock(mutex); return sent; };
     const auto sender = std::make_unique<ClockSender>([&](std::uint8_t s) { const std::lock_guard lock(mutex); sent.push_back(s); });
     const int instance = 0;
-    bool first = true;
-    for (int i = 0; i < 20; ++i) { // several blocks at once when playing begins
+    int wrong = 0;
+    for (int i = 0; i < 100; ++i) { // several blocks at once when playing begins
         sender->turn(true);
         sender->report(&instance, {125, false, {}});
         std::this_thread::sleep_for(10ms);
         { const std::lock_guard lock(mutex); sent.clear(); }
+        const auto begin = Clock::now();
+        const auto passed = [&] { return std::to_string(std::chrono::duration<double, std::milli>(Clock::now() - begin).count()); };
         for (int block = 0; block < 4; ++block) sender->report(&instance, {125, true, block * 0.0967});
+        const auto reported = passed();
         const auto starts = [&] { const auto now = all(); return std::count(now.begin(), now.end(), ClockSource::kStart); };
-        first = first && soon([&] { return starts() > 0; }, 250ms) && starts() == 1; // a missed one would come after 480 ms
+        const bool inTime = soon([&] { return starts() > 0; }, 250ms); // a missed one would come after 480 ms
+        const auto seen = passed();
+        const bool late = !inTime && soon([&] { return starts() > 0; }, 1000ms);
+        if (!inTime || starts() != 1) { // the times tell a slow computer from a missed start
+            ++wrong;
+            std::cout << "round " << i << ": reported after " << reported << " ms, " << (inTime ? "started" : "no start") << " after " << seen
+                      << " ms, " << (late ? "late start after " + passed() + " ms" : "") << ", starts " << starts() << ", sent " << all().size() << std::endl;
+        }
         sender->turn(false);
         std::this_thread::sleep_for(5ms);
     }
-    check(first, "start is not missed when the host asks for several blocks at once");
+    check(wrong == 0, "start is not missed when the host asks for several blocks at once");
+
+    { // other instances report from their own threads
+        const std::array<int, 2> names{};
+        int missed = 0;
+        for (int i = 0; i < 50; ++i) {
+            sender->turn(true);
+            sender->report(&instance, {125, false, {}}); // the first to report leads
+            std::atomic<bool> done{false};
+            std::vector<std::thread> others;
+            for (const int& name : names)
+                others.emplace_back([&] {
+                    for (; !done; std::this_thread::sleep_for(200us)) sender->report(&name, {125, false, {}});
+                });
+            std::this_thread::sleep_for(10ms);
+            { const std::lock_guard lock(mutex); sent.clear(); }
+            for (int block = 0; block < 4; ++block) sender->report(&instance, {125, true, block * 0.0967});
+            missed += !soon([&] { const auto now = all(); return std::count(now.begin(), now.end(), ClockSource::kStart) > 0; }, 250ms);
+            done = true;
+            for (auto& other : others) other.join();
+            sender->turn(false);
+            std::this_thread::sleep_for(5ms);
+        }
+        check(missed == 0, "  nor when other instances report at the same time");
+    }
 
     {
         std::atomic<int> starts{0}, ticks{0}, stallOn{0};
