@@ -241,19 +241,29 @@ static void clockSwitch() {
     const auto all = [&] { const std::lock_guard lock(mutex); return sent; };
     const auto sender = std::make_unique<ClockSender>([&](std::uint8_t s) { const std::lock_guard lock(mutex); sent.push_back(s); });
     const int instance = 0;
-    bool first = true;
-    for (int i = 0; i < 20; ++i) { // several blocks at once when playing begins
+    int wrong = 0;
+    for (int i = 0; i < 100; ++i) { // several blocks at once when playing begins
         sender->turn(true);
         sender->report(&instance, {125, false, {}});
         std::this_thread::sleep_for(10ms);
         { const std::lock_guard lock(mutex); sent.clear(); }
+        const auto begin = Clock::now();
+        const auto passed = [&] { return std::to_string(std::chrono::duration<double, std::milli>(Clock::now() - begin).count()); };
         for (int block = 0; block < 4; ++block) sender->report(&instance, {125, true, block * 0.0967});
+        const auto reported = passed();
         const auto starts = [&] { const auto now = all(); return std::count(now.begin(), now.end(), ClockSource::kStart); };
-        first = first && soon([&] { return starts() > 0; }, 250ms) && starts() == 1; // a missed one would come after 480 ms
+        const bool inTime = soon([&] { return starts() > 0; }, 250ms); // a missed one would come after 480 ms
+        const auto seen = passed();
+        const bool late = !inTime && soon([&] { return starts() > 0; }, 1000ms);
+        if (!inTime || starts() != 1) { // the times tell a slow computer from a missed start
+            ++wrong;
+            std::cout << "round " << i << ": reported after " << reported << " ms, " << (inTime ? "started" : "no start") << " after " << seen
+                      << " ms, " << (late ? "late start after " + passed() + " ms" : "") << ", starts " << starts() << ", sent " << all().size() << std::endl;
+        }
         sender->turn(false);
         std::this_thread::sleep_for(5ms);
     }
-    check(first, "start is not missed when the host asks for several blocks at once");
+    check(wrong == 0, "start is not missed when the host asks for several blocks at once");
 
     {
         std::atomic<int> starts{0}, ticks{0}, stallOn{0};
