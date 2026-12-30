@@ -47,7 +47,7 @@ void NotePlayer::push(const Item& item) {
 }
 
 void NotePlayer::wakeSender() {
-    if (asleep.exchange(false)) wake.release();
+    if (asleep.exchange(false)) wake.signal();
 }
 
 void NotePlayer::run() {
@@ -61,7 +61,7 @@ void NotePlayer::run() {
         const auto at = taken.load();
         if (at == written.load()) {
             asleep = true; // announced before looking once more, so nothing is missed
-            if (at == written.load() && !quit && !dropAll) wake.acquire();
+            if (at == written.load() && !quit && !dropAll) wake.wait();
             asleep = false;
             continue;
         }

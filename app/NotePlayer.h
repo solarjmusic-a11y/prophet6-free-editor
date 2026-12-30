@@ -1,11 +1,11 @@
 #pragma once
+#include "Wake.h"
 #include <array>
 #include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <semaphore>
 #include <thread>
 
 // Passes notes and playing controllers from the host's audio thread to the synth.
@@ -47,7 +47,7 @@ private:
     std::atomic<std::size_t> written{0}, taken{0};
     std::atomic<bool> dropAll{false}, quit{false};
     std::atomic<bool> asleep{false}; // so that the audio thread wakes the sender only if needed
-    std::counting_semaphore<1 << 20> wake{0};
+    Wake wake;
 
     // Sender thread only.
     std::bitset<128> held;
