@@ -59,18 +59,18 @@ static void notePlayer() {
     check(times.size() > 2 && times[2] - start >= 50ms, "a note waits for its time");
 
     times.clear();
-    std::vector<Clock::duration> delays;
+    std::vector<Clock::time_point> played;
     {
         NotePlayer player([&](const Message&) { times.push_back(Clock::now()); });
-        std::vector<Clock::time_point> played;
         for (int i = 0; i < 15; ++i) {
             std::this_thread::sleep_for(100ms);
             played.push_back(Clock::now());
             player.play({static_cast<std::uint8_t>(i % 2 ? 0x80 : 0x90), 60, 1}, played.back());
         }
         std::this_thread::sleep_for(100ms);
-        for (std::size_t i = 0; i < std::min(times.size(), played.size()); ++i) delays.push_back(times[i] - played[i]);
     }
+    std::vector<Clock::duration> delays; // the last key is released at the end, which does not count
+    for (std::size_t i = 0; i < std::min(times.size(), played.size()); ++i) delays.push_back(times[i] - played[i]);
     std::sort(delays.begin(), delays.end());
     check(delays.size() == 15 && delays[7] < 5ms, "a note after a short silence is not late"); // the middle one, as a busy computer delays some
 
